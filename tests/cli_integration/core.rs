@@ -751,4 +751,3 @@ fn rdp_accepts_threads_flag_and_rejects_target_threads() {
         "rdp must reject removed --target-threads"
     );
 }
-

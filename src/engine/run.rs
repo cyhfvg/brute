@@ -273,8 +273,11 @@ pub async fn run_command(
 ) -> Result<CommandResult> {
     request.validate()?;
     let workspace = resolve_workspace(database, request.workspace.as_deref())?;
-    let service_name = if request.protocol == Protocol::Oracle && !request.service_names.is_empty() {
-        load_service_names(&request.service_names)?.into_iter().next()
+    let service_name = if request.protocol == Protocol::Oracle && !request.service_names.is_empty()
+    {
+        load_service_names(&request.service_names)?
+            .into_iter()
+            .next()
     } else {
         request.service_names.first().cloned()
     };

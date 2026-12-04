@@ -51,12 +51,15 @@ impl BruteModule for FtpModule {
                     .await
                     .map_err(|err| FtpAttemptError::Transport(err.to_string()))?,
             };
-            stream.login(&username, &password).await.map_err(|err| match err {
-                suppaftp::FtpError::ConnectionError(io_err) => {
-                    FtpAttemptError::Transport(io_err.to_string())
-                }
-                other => FtpAttemptError::Auth(other.to_string()),
-            })?;
+            stream
+                .login(&username, &password)
+                .await
+                .map_err(|err| match err {
+                    suppaftp::FtpError::ConnectionError(io_err) => {
+                        FtpAttemptError::Transport(io_err.to_string())
+                    }
+                    other => FtpAttemptError::Auth(other.to_string()),
+                })?;
             let message = if let Some(command) = command {
                 execute_ftp_command(&mut stream, &command)
                     .await

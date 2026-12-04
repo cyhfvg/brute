@@ -76,7 +76,12 @@ fn to_text(successes: &[AttemptRecord]) -> String {
                 service_name: record.service_name.clone(),
                 sid: record.sid.clone(),
             };
-            crate::database::build_conn_url(&record.protocol, &credential, &record.host, record.port)
+            crate::database::build_conn_url(
+                &record.protocol,
+                &credential,
+                &record.host,
+                record.port,
+            )
         })
         .collect::<Vec<_>>()
         .join("\n")

@@ -71,4 +71,3 @@ impl BruteModule for TomcatManagerModule {
         }
     }
 }
-

@@ -10,8 +10,7 @@ use crate::cli::HttpUrlScheme;
 
 use super::http_attempt::{
     credentials_absent, http_service_url, http_target_url, open_attempt_client, target_http_client,
-    trim_body,
-    with_basic_auth,
+    trim_body, with_basic_auth,
 };
 use super::{AttemptContext, AttemptOutcome, AttemptSuccess, BruteModule, TargetContext};
 

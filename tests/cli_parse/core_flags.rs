@@ -838,4 +838,3 @@ fn parses_docker_api_alias() {
     };
     assert_eq!(args.execute.common.targets, ["192.168.5.10"]);
 }
-
