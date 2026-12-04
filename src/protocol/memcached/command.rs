@@ -347,17 +347,17 @@ fn bytes_as_text(bytes: &[u8]) -> String {
 pub fn split_command(command: &str) -> Vec<String> {
     let mut parts = Vec::new();
     let mut current = String::new();
-    let mut in_quotes = false;
+    let mut quote = None;
     for ch in command.chars() {
-        match ch {
-            '"' | '\'' if !in_quotes => in_quotes = true,
-            '"' | '\'' if in_quotes => in_quotes = false,
-            c if c.is_whitespace() && !in_quotes => {
+        match (ch, quote) {
+            ('\'' | '"', None) => quote = Some(ch),
+            (c, Some(q)) if c == q => quote = None,
+            (c, None) if c.is_whitespace() => {
                 if !current.is_empty() {
                     parts.push(std::mem::take(&mut current));
                 }
             }
-            c => current.push(c),
+            (c, _) => current.push(c),
         }
     }
     if !current.is_empty() {

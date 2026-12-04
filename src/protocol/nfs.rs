@@ -235,16 +235,19 @@ fn accept_rpc(reply: &[u8]) -> Result<(), String> {
         return Err("auth:rpc denied".to_string());
     }
     // skip verifier flavor+len at 12, then accept_stat
-    if reply.len() < 24 {
-        return Err("truncated rpc accept".to_string());
-    }
     let flavor = u32::from_be_bytes(reply[12..16].try_into().unwrap());
     let vlen = u32::from_be_bytes(reply[16..20].try_into().unwrap()) as usize;
-    let accept_off = 20 + vlen + padding(vlen);
-    let accept_stat = reply
-        .get(accept_off..accept_off + 4)
-        .map(|b| u32::from_be_bytes(b.try_into().unwrap()))
-        .unwrap_or(SUCCESS);
+    let accept_off = 20usize
+        .checked_add(vlen)
+        .and_then(|offset| offset.checked_add(padding(vlen)))
+        .ok_or_else(|| "invalid rpc verifier length".to_string())?;
+    let accept_end = accept_off
+        .checked_add(4)
+        .ok_or_else(|| "invalid rpc verifier length".to_string())?;
+    let accept_bytes = reply
+        .get(accept_off..accept_end)
+        .ok_or_else(|| "truncated rpc accept".to_string())?;
+    let accept_stat = u32::from_be_bytes(accept_bytes.try_into().unwrap());
     if accept_stat != SUCCESS {
         return Err(format!(
             "auth:rpc accept_stat {accept_stat} flavor {flavor}"

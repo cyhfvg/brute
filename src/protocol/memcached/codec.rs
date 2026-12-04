@@ -18,6 +18,7 @@ pub const STATUS_UNKNOWN_COMMAND: u16 = 0x0081;
 
 const HEADER_LEN: usize = 24;
 const ASCII_MAX_BODY: usize = 1_048_576;
+const BINARY_MAX_BODY: usize = 1_048_576;
 
 /// One binary-protocol request or response.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -205,6 +206,9 @@ pub async fn read_binary_response(stream: &mut TcpStream) -> Result<BinaryPacket
         .await
         .map_err(|err| err.to_string())?;
     let (opcode, status, extras_len, key_len, body_len) = parse_binary_header(&header)?;
+    if body_len > BINARY_MAX_BODY {
+        return Err(format!("memcached binary response too large: {body_len}"));
+    }
     if extras_len + key_len > body_len {
         return Err("memcached binary body shorter than extras+key".to_string());
     }
