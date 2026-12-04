@@ -22,6 +22,11 @@ pub async fn run() -> Result<()> {
         print_protocol_list();
         return Ok(());
     }
+    let Some(command) = cli.command else {
+        Cli::command().print_long_help()?;
+        println!();
+        return Ok(());
+    };
     let (database, initialized) = CredentialDatabase::open_default()?;
     let cancel = CancellationToken::new();
     let shutdown = cancel.clone();
@@ -30,7 +35,7 @@ pub async fn run() -> Result<()> {
             shutdown.cancel();
         }
     });
-    let is_mcp = matches!(cli.command, Some(Command::Mcp));
+    let is_mcp = matches!(command, Command::Mcp);
     if initialized && !is_mcp && cli.format == OutputFormat::Text {
         println!(
             "[*] initialized credential database: {}",
@@ -46,19 +51,14 @@ pub async fn run() -> Result<()> {
         output_format: cli.output_format,
     };
 
-    match cli.command {
-        Some(Command::Protocol(protocol_args)) => {
+    match command {
+        Command::Protocol(protocol_args) => {
             run_protocol(&output, cli.proxy, database, protocol_args, &cancel).await
         }
-        Some(Command::Combo(args)) => run_combo(&output, cli.proxy, database, args, &cancel).await,
-        Some(Command::Workspace(args)) => run_workspace(database, args),
-        Some(Command::Creds(args)) => crate::creds::run(&database, args),
-        Some(Command::Mcp) => crate::mcp::serve_stdio(database, cancel).await,
-        None => {
-            Cli::command().print_long_help()?;
-            println!();
-            Ok(())
-        }
+        Command::Combo(args) => run_combo(&output, cli.proxy, database, args, &cancel).await,
+        Command::Workspace(args) => run_workspace(database, args),
+        Command::Creds(args) => crate::creds::run(&database, args),
+        Command::Mcp => crate::mcp::serve_stdio(database, cancel).await,
     }
 }
 
