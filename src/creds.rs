@@ -187,16 +187,24 @@ fn import(database: &CredentialDatabase, args: CredsImportArgs) -> Result<()> {
         CredsFormat::Csv => parse_portable_csv(&text)?,
     };
 
+    let mut entries = Vec::with_capacity(portable.len());
     for record in &portable {
         let protocol = parse_protocol(&record.protocol)?;
+        if record.host.trim().is_empty() {
+            bail!("imported credential host cannot be empty");
+        }
+        if record.port == 0 {
+            bail!("imported credential port must be between 1 and 65535");
+        }
         let credential = CredentialSet {
             username: record.username.clone(),
             password: record.password.clone(),
             service_name: None,
             sid: None,
         };
-        database.save_success(&workspace, protocol, &record.host, record.port, &credential)?;
+        entries.push((protocol, record.host.clone(), record.port, credential));
     }
+    database.save_successes(&workspace, &entries)?;
 
     let count = portable.len();
     if count == 1 {
