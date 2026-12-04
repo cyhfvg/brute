@@ -12,6 +12,7 @@ use crate::protocol::http::normalize_path;
 
 use super::http_attempt::{
     credentials_absent, http_attempt_url, http_target_url, open_attempt_client, target_http_client,
+    trim_body,
 };
 use super::{AttemptContext, AttemptOutcome, AttemptSuccess, BruteModule, TargetContext};
 
@@ -354,16 +355,6 @@ async fn probe_management(ctx: &TargetContext) -> Option<String> {
         Some("JBoss".to_string())
     } else {
         None
-    }
-}
-
-fn trim_body(body: &str) -> String {
-    const MAX: usize = 8192;
-    let trimmed = body.trim();
-    if trimmed.len() > MAX {
-        format!("{}\n...", &trimmed[..MAX])
-    } else {
-        trimmed.to_string()
     }
 }
 

@@ -17,7 +17,7 @@ use super::{AttemptContext, AttemptOutcome, AttemptSuccess};
 
 pub use super::http_request::{
     attempt_http_client, credentials_absent, http_attempt_url, http_service_url, http_target_url,
-    target_http_client, with_basic_auth,
+    target_http_client, trim_body, truncate_utf8, with_basic_auth,
 };
 
 /// Classified failure from one protocol attempt.

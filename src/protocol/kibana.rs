@@ -285,7 +285,7 @@ fn trim_body(body: &str) -> String {
     if compact.len() <= MAX {
         compact
     } else {
-        format!("{}…", &compact[..MAX])
+        format!("{}…", super::http_attempt::truncate_utf8(&compact, MAX))
     }
 }
 

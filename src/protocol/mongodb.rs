@@ -377,7 +377,8 @@ fn format_document(document: &Document) -> String {
         Ok(mut text) => {
             const MAX: usize = 8192;
             if text.len() > MAX {
-                text.truncate(MAX);
+                let end = super::http_attempt::truncate_utf8(&text, MAX).len();
+                text.truncate(end);
                 text.push_str("\n...");
             }
             text

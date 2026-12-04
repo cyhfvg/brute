@@ -204,3 +204,68 @@ pub fn with_basic_auth(request: RequestBuilder, ctx: &AttemptContext) -> Request
         Some(ctx.credential.password.as_deref().unwrap_or("")),
     )
 }
+
+/// Returns the longest UTF-8-safe prefix of `text` within `max_bytes`.
+///
+/// # Parameters
+///
+/// - `text`: Input string slice.
+/// - `max_bytes`: Maximum allowed byte length.
+///
+/// # Returns
+///
+/// A slice of `text` ending on a valid UTF-8 character boundary with length `<= max_bytes`.
+///
+/// # Errors
+///
+/// This function does not return errors.
+///
+/// # Examples
+///
+/// ```
+/// use brute::protocol::http_attempt::truncate_utf8;
+///
+/// assert_eq!(truncate_utf8("hello", 3), "hel");
+/// assert_eq!(truncate_utf8("你好世界", 4), "你");
+/// ```
+pub fn truncate_utf8(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+/// Trims surrounding whitespace and truncates response bodies to 8 KiB on a UTF-8 boundary.
+///
+/// # Parameters
+///
+/// - `body`: Raw HTTP or command response body.
+///
+/// # Returns
+///
+/// Trimmed body text, suffixed with `\n...` when truncated.
+///
+/// # Errors
+///
+/// This function does not return errors.
+///
+/// # Examples
+///
+/// ```
+/// use brute::protocol::http_attempt::trim_body;
+///
+/// assert_eq!(trim_body("  ok  "), "ok");
+/// ```
+pub fn trim_body(body: &str) -> String {
+    const MAX: usize = 8192;
+    let trimmed = body.trim();
+    if trimmed.len() > MAX {
+        format!("{}\n...", truncate_utf8(trimmed, MAX))
+    } else {
+        trimmed.to_string()
+    }
+}

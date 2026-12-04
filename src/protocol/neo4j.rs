@@ -8,7 +8,7 @@ use reqwest::{StatusCode, header};
 
 use super::http_attempt::{
     classify_basic_status, credentials_absent, http_attempt_url, http_target_url,
-    open_attempt_client, target_http_client, with_basic_auth,
+    open_attempt_client, target_http_client, trim_body, with_basic_auth,
 };
 use super::http_auth::HttpForbiddenPolicy;
 use super::{AttemptContext, AttemptOutcome, AttemptSuccess, BruteModule, TargetContext};
@@ -186,16 +186,6 @@ async fn probe_root(ctx: &TargetContext) -> Option<String> {
         Some("Neo4j".to_string())
     } else {
         None
-    }
-}
-
-fn trim_body(body: &str) -> String {
-    const MAX: usize = 8192;
-    let trimmed = body.trim();
-    if trimmed.len() > MAX {
-        format!("{}\n...", &trimmed[..MAX])
-    } else {
-        trimmed.to_string()
     }
 }
 

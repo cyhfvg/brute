@@ -11,7 +11,7 @@ use crate::protocol::http::normalize_path;
 
 use super::http_attempt::{
     attempt_http_client, credentials_absent, http_attempt_url, http_service_url, http_target_url,
-    target_http_client,
+    target_http_client, trim_body,
 };
 use super::{AttemptContext, AttemptOutcome, AttemptSuccess, BruteModule, TargetContext};
 
@@ -301,16 +301,6 @@ async fn probe_version(ctx: &TargetContext) -> Option<String> {
     let response = client.get(&url).send().await.ok()?;
     let body = response.text().await.ok()?;
     parse_version_banner(&body).or(Some("etcd".to_string()))
-}
-
-fn trim_body(body: &str) -> String {
-    const MAX: usize = 8192;
-    let trimmed = body.trim();
-    if trimmed.len() > MAX {
-        format!("{}\n...", &trimmed[..MAX])
-    } else {
-        trimmed.to_string()
-    }
 }
 
 fn success_message(unauthenticated: bool) -> &'static str {

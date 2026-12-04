@@ -11,7 +11,7 @@ use crate::protocol::http::normalize_path;
 
 use super::http_attempt::{
     classify_basic_status, credentials_absent, http_attempt_url, http_target_url,
-    open_attempt_client, target_http_client,
+    open_attempt_client, target_http_client, trim_body,
 };
 use super::http_auth::HttpForbiddenPolicy;
 use super::{AttemptContext, AttemptOutcome, AttemptSuccess, BruteModule, TargetContext};
@@ -182,16 +182,6 @@ async fn probe_healthz(ctx: &TargetContext) -> Option<String> {
         Some("Kubelet".to_string())
     } else {
         None
-    }
-}
-
-fn trim_body(body: &str) -> String {
-    const MAX: usize = 8192;
-    let trimmed = body.trim();
-    if trimmed.len() > MAX {
-        format!("{}\n...", &trimmed[..MAX])
-    } else {
-        trimmed.to_string()
     }
 }
 

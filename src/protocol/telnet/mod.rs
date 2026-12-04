@@ -275,7 +275,7 @@ fn trim_command_output(text: &str, command: &str) -> String {
     const MAX: usize = 8192;
     let trimmed = joined.trim();
     if trimmed.len() > MAX {
-        format!("{}\n...", &trimmed[..MAX])
+        format!("{}\n...", super::http_attempt::truncate_utf8(trimmed, MAX))
     } else {
         trimmed.to_string()
     }
