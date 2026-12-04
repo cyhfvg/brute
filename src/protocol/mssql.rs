@@ -79,17 +79,17 @@ async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, String> {
     let password = ctx.credential.password.as_deref().unwrap_or("");
     let host = ctx.target_host.as_str();
     let port = ctx.target.port.unwrap_or(ctx.protocol.default_port());
-    let endpoint =
-        crate::proxy::resolve_tcp_endpoint(ctx.target.proxy.as_ref(), host, port).await?;
-    let (connect_host, connect_port, _bridge) = endpoint;
     let mut config = Config::new();
-    config.host(&connect_host);
-    config.port(connect_port);
+    config.host(host);
+    config.port(port);
     config.authentication(AuthMethod::sql_server(username, password));
     config.trust_cert();
-    let tcp = TcpStream::connect((connect_host.as_str(), connect_port))
-        .await
-        .map_err(|err| err.to_string())?;
+    let tcp = match ctx.target.proxy.as_ref() {
+        Some(proxy) => crate::proxy::connect_async(proxy, host, port).await?,
+        None => TcpStream::connect((host, port))
+            .await
+            .map_err(|err| err.to_string())?,
+    };
     tcp.set_nodelay(true).map_err(|err| err.to_string())?;
     let mut client: Client<Compat<TcpStream>> = Client::connect(config, tcp.compat_write())
         .await

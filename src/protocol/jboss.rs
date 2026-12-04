@@ -93,7 +93,7 @@ async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, JbossAttem
         ));
     }
     if response.status().is_success() {
-        return finish(ctx, &client, None, false).await;
+        return finish(ctx, &client, None, true).await;
     }
     if response.status() != StatusCode::UNAUTHORIZED {
         return Err(JbossAttemptError::Transport(format!(
@@ -322,6 +322,15 @@ pub fn digest_authorization(
     Ok(header)
 }
 
+/// Parses HTTP Digest `WWW-Authenticate` parameters while preserving commas inside quoted values.
+///
+/// # Parameters
+///
+/// - `challenge`: Raw `WWW-Authenticate` header value.
+///
+/// # Returns
+///
+/// Map of lowercase parameter names to unquoted values.
 fn parse_auth_params(challenge: &str) -> std::collections::BTreeMap<String, String> {
     let mut map = std::collections::BTreeMap::new();
     let rest = challenge
@@ -329,7 +338,30 @@ fn parse_auth_params(challenge: &str) -> std::collections::BTreeMap<String, Stri
         .strip_prefix("Digest")
         .unwrap_or(challenge)
         .trim();
-    for part in rest.split(',') {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    let mut escaped = false;
+    for ch in rest.chars() {
+        if escaped {
+            current.push(ch);
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if in_quotes => escaped = true,
+            '"' => {
+                in_quotes = !in_quotes;
+                current.push(ch);
+            }
+            ',' if !in_quotes => parts.push(std::mem::take(&mut current)),
+            other => current.push(other),
+        }
+    }
+    if !current.is_empty() {
+        parts.push(current);
+    }
+    for part in parts {
         let part = part.trim();
         let Some((key, value)) = part.split_once('=') else {
             continue;
