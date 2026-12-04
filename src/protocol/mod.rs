@@ -71,14 +71,28 @@ pub struct TargetContext {
     pub url_scheme: crate::cli::HttpUrlScheme,
 }
 
+/// Returns the effective default port for a protocol and URL scheme.
+///
+/// # Parameters
+///
+/// - `protocol`: Target protocol.
+/// - `url_scheme`: HTTP/HTTPS URL scheme configured on the context.
+///
+/// # Returns
+///
+/// `443` for `Protocol::Http` with `HttpUrlScheme::Https`, otherwise `protocol.default_port()`.
+pub fn effective_default_port(protocol: Protocol, url_scheme: crate::cli::HttpUrlScheme) -> u16 {
+    if protocol == Protocol::Http && url_scheme == crate::cli::HttpUrlScheme::Https {
+        443
+    } else {
+        protocol.default_port()
+    }
+}
+
 impl TargetContext {
     /// Returns the socket address string used by most modules.
     pub fn addr(&self) -> String {
-        format!(
-            "{}:{}",
-            self.target_host,
-            self.target.port.unwrap_or(self.protocol.default_port())
-        )
+        format!("{}:{}", self.target_host, self.port())
     }
 
     /// Returns the timeout configured for this target probe.
@@ -88,7 +102,9 @@ impl TargetContext {
 
     /// Returns the effective service port.
     pub fn port(&self) -> u16 {
-        self.target.port.unwrap_or(self.protocol.default_port())
+        self.target
+            .port
+            .unwrap_or_else(|| effective_default_port(self.protocol, self.url_scheme))
     }
 }
 
@@ -119,11 +135,7 @@ impl From<&AttemptContext> for TargetContext {
 impl AttemptContext {
     /// Returns the socket address string used by most modules.
     pub fn addr(&self) -> String {
-        format!(
-            "{}:{}",
-            self.target_host,
-            self.target.port.unwrap_or(self.protocol.default_port())
-        )
+        format!("{}:{}", self.target_host, self.port())
     }
 
     /// Returns the timeout configured for this attempt.
@@ -135,7 +147,7 @@ impl AttemptContext {
     ///
     /// # Returns
     ///
-    /// CLI `--port` when set, otherwise the protocol default.
+    /// CLI `--port` when set, otherwise `443` for HTTPS on the `http` module or the protocol default.
     ///
     /// # Examples
     ///
@@ -143,7 +155,9 @@ impl AttemptContext {
     /// let port = ctx.port();
     /// ```
     pub fn port(&self) -> u16 {
-        self.target.port.unwrap_or(self.protocol.default_port())
+        self.target
+            .port
+            .unwrap_or_else(|| effective_default_port(self.protocol, self.url_scheme))
     }
 }
 

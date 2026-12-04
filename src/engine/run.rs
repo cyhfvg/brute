@@ -82,7 +82,7 @@ pub async fn run_spray(
     let common = request.to_common_args();
     let module = build_module(&request);
     let credentials = load_request_credentials(database, &request, &workspace)?;
-    let targets = load_targets(&common.targets)?;
+    let targets = dedup_preserving_order(load_targets(&common.targets)?);
     if targets.is_empty() {
         bail!("no targets were generated from the supplied TARGET arguments");
     }
@@ -273,13 +273,23 @@ pub async fn run_command(
 ) -> Result<CommandResult> {
     request.validate()?;
     let workspace = resolve_workspace(database, request.workspace.as_deref())?;
+    let service_name = if request.protocol == Protocol::Oracle && !request.service_names.is_empty() {
+        load_service_names(&request.service_names)?.into_iter().next()
+    } else {
+        request.service_names.first().cloned()
+    };
+    let sid = if request.protocol == Protocol::Oracle && !request.sids.is_empty() {
+        load_sids(&request.sids)?.into_iter().next()
+    } else {
+        request.sids.first().cloned()
+    };
     let credential = if let Some(id) = request.credential_id {
         let saved = database.get_credential(id, &workspace)?;
         CredentialSet {
             username: saved.username.filter(|value| !value.is_empty()),
             password: saved.password.filter(|value| !value.is_empty()),
-            service_name: None,
-            sid: None,
+            service_name,
+            sid,
         }
     } else {
         CredentialSet {
@@ -293,14 +303,13 @@ pub async fn run_command(
                 .first()
                 .cloned()
                 .filter(|value| !value.is_empty()),
-            service_name: request.service_names.first().cloned(),
-            sid: request.sids.first().cloned(),
+            service_name,
+            sid,
         }
     };
-    let target_host = request
-        .targets
-        .first()
-        .cloned()
+    let target_host = load_targets(&request.targets)?
+        .into_iter()
+        .next()
         .ok_or_else(|| anyhow::anyhow!("no target was supplied"))?;
     let module = build_module(&request);
 
@@ -516,7 +525,7 @@ pub(super) fn save_successful_credential(
         workspace,
         ctx.protocol,
         &ctx.target_host,
-        ctx.target.port.unwrap_or(ctx.protocol.default_port()),
+        ctx.port(),
         &ctx.credential,
     )
 }
@@ -608,7 +617,7 @@ pub(crate) fn attempt_record_from_outcome(
     AttemptRecord {
         protocol: ctx.protocol.as_str().to_string(),
         host: ctx.target_host.clone(),
-        port: ctx.target.port.unwrap_or(ctx.protocol.default_port()),
+        port: ctx.port(),
         username: ctx.credential.username.clone(),
         password: ctx.credential.password.clone(),
         service_name: ctx.credential.service_name.clone(),
@@ -696,9 +705,42 @@ pub(super) fn should_skip_attempt(
     account_succeeded || (!continue_on_success && target_success_flag.load(Ordering::Relaxed))
 }
 
+/// Removes duplicate target hosts while preserving their first-seen order.
+///
+/// # Parameters
+///
+/// - `targets`: Expanded target host strings.
+///
+/// # Returns
+///
+/// Deduplicated list of targets in original appearance order.
+fn dedup_preserving_order(targets: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::with_capacity(targets.len());
+    let mut unique = Vec::with_capacity(targets.len());
+    for target in targets {
+        if seen.insert(target.clone()) {
+            unique.push(target);
+        }
+    }
+    unique
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{AttemptFaultClass, AttemptOutcome, AttemptStatus};
+    use super::{AttemptFaultClass, AttemptOutcome, AttemptStatus, dedup_preserving_order};
+
+    /// Verifies duplicate targets from overlapping CIDRs or repeated lines are deduplicated in order.
+    #[test]
+    fn dedup_targets_preserves_first_seen_order() {
+        let deduped = dedup_preserving_order(vec![
+            "10.0.0.2".into(),
+            "10.0.0.1".into(),
+            "10.0.0.2".into(),
+            "10.0.0.3".into(),
+            "10.0.0.1".into(),
+        ]);
+        assert_eq!(deduped, ["10.0.0.2", "10.0.0.1", "10.0.0.3"]);
+    }
 
     /// Verifies the scheduler source applies global `--threads` via for_each_concurrent.
     #[test]
