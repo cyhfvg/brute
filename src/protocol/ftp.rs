@@ -42,19 +42,21 @@ impl BruteModule for FtpModule {
                 Some(proxy) => {
                     let tcp = crate::proxy::connect_async(&proxy, &host, port)
                         .await
-                        .map_err(FtpAttemptError::Auth)?;
+                        .map_err(FtpAttemptError::Transport)?;
                     AsyncRustlsFtpStream::connect_with_stream(tcp)
                         .await
-                        .map_err(|err| FtpAttemptError::Auth(err.to_string()))?
+                        .map_err(|err| FtpAttemptError::Transport(err.to_string()))?
                 }
                 None => AsyncRustlsFtpStream::connect((host.as_str(), port))
                     .await
-                    .map_err(|err| FtpAttemptError::Auth(err.to_string()))?,
+                    .map_err(|err| FtpAttemptError::Transport(err.to_string()))?,
             };
-            stream
-                .login(&username, &password)
-                .await
-                .map_err(|err| FtpAttemptError::Auth(err.to_string()))?;
+            stream.login(&username, &password).await.map_err(|err| match err {
+                suppaftp::FtpError::ConnectionError(io_err) => {
+                    FtpAttemptError::Transport(io_err.to_string())
+                }
+                other => FtpAttemptError::Auth(other.to_string()),
+            })?;
             let message = if let Some(command) = command {
                 execute_ftp_command(&mut stream, &command)
                     .await

@@ -45,23 +45,19 @@ impl BruteModule for RedisModule {
         };
         let (connect_host, connect_port, _bridge) = endpoint;
         let addr = format!("{connect_host}:{connect_port}");
-        let url = if username.is_empty() {
-            format!("redis://:{password}@{addr}/")
-        } else {
-            format!("redis://{username}:{password}@{addr}/")
-        };
+        let url = build_redis_url(&username, &password, &addr);
 
         let attempt = async move {
-            let client =
-                redis::Client::open(url).map_err(|err| RedisAttemptError::Auth(err.to_string()))?;
+            let client = redis::Client::open(url)
+                .map_err(|err| RedisAttemptError::Transport(err.to_string()))?;
             let mut conn = client
                 .get_multiplexed_async_connection()
                 .await
-                .map_err(|err| RedisAttemptError::Auth(err.to_string()))?;
+                .map_err(classify_redis_error)?;
             let pong: String = redis::cmd("PING")
                 .query_async(&mut conn)
                 .await
-                .map_err(|err| RedisAttemptError::Auth(err.to_string()))?;
+                .map_err(classify_redis_error)?;
             if pong.eq_ignore_ascii_case("PONG") {
                 if let Some(command) = command {
                     execute_redis_command(&mut conn, &command)
@@ -84,6 +80,74 @@ impl BruteModule for RedisModule {
             attempt,
         )
         .await
+    }
+}
+
+/// Builds a Redis connection URL with RFC 3986 percent-encoded userinfo.
+///
+/// # Parameters
+///
+/// - `username`: Optional Redis ACL username (empty for legacy/anonymous auth).
+/// - `password`: Optional Redis password (empty for unauthenticated connections).
+/// - `addr`: Target `host:port` string.
+///
+/// # Returns
+///
+/// A `redis://` URL safe for credentials containing reserved URI characters.
+fn build_redis_url(username: &str, password: &str, addr: &str) -> String {
+    if username.is_empty() && password.is_empty() {
+        format!("redis://{addr}/")
+    } else if username.is_empty() {
+        format!("redis://:{}@{addr}/", encode_userinfo_component(password))
+    } else {
+        format!(
+            "redis://{}:{}@{addr}/",
+            encode_userinfo_component(username),
+            encode_userinfo_component(password)
+        )
+    }
+}
+
+/// Percent-encodes one URI userinfo component per RFC 3986 unreserved characters.
+///
+/// # Parameters
+///
+/// - `value`: Raw username or password text.
+///
+/// # Returns
+///
+/// Percent-encoded string safe to embed in `redis://user:pass@host:port/`.
+fn encode_userinfo_component(value: &str) -> String {
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
+/// Classifies a Redis client error as a transport error or authentication failure.
+///
+/// # Parameters
+///
+/// - `err`: Error returned during Redis connection or `PING`.
+///
+/// # Returns
+///
+/// [`RedisAttemptError::Transport`] for I/O, timeout, and connection errors,
+/// or [`RedisAttemptError::Auth`] for server authentication rejections.
+fn classify_redis_error(err: redis::RedisError) -> RedisAttemptError {
+    if err.is_io_error()
+        || err.is_connection_dropped()
+        || err.is_connection_refusal()
+        || err.is_timeout()
+    {
+        RedisAttemptError::Transport(err.to_string())
+    } else {
+        RedisAttemptError::Auth(err.to_string())
     }
 }
 
@@ -268,5 +332,21 @@ mod tests {
         let value = redis::Value::BulkString(vec![0xff, 0x00, 0x41]);
 
         assert_eq!(format_redis_value(&value), "(binary, 3 bytes) ff 00 41");
+    }
+
+    #[test]
+    fn builds_encoded_and_unauthenticated_redis_urls() {
+        assert_eq!(
+            build_redis_url("", "", "127.0.0.1:6379"),
+            "redis://127.0.0.1:6379/"
+        );
+        assert_eq!(
+            build_redis_url("", "p@ss:w/rd#?% +", "127.0.0.1:6379"),
+            "redis://:p%40ss%3Aw%2Frd%23%3F%25%20%2B@127.0.0.1:6379/"
+        );
+        assert_eq!(
+            build_redis_url("ops:1", "a@b", "127.0.0.1:6379"),
+            "redis://ops%3A1:a%40b@127.0.0.1:6379/"
+        );
     }
 }

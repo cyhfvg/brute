@@ -1,6 +1,6 @@
 //! PostgreSQL login attempts.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use rustls::{
@@ -105,17 +105,17 @@ impl BruteModule for PostgreSqlModule {
             let stream = match proxy {
                 Some(proxy) => crate::proxy::connect_async(&proxy, &host, port)
                     .await
-                    .map_err(PostgreSqlAttemptError::Auth)?,
+                    .map_err(PostgreSqlAttemptError::Transport)?,
                 None => tokio::net::TcpStream::connect((host.as_str(), port))
                     .await
-                    .map_err(|err| PostgreSqlAttemptError::Auth(err.to_string()))?,
+                    .map_err(|err| PostgreSqlAttemptError::Transport(err.to_string()))?,
             };
             match ssl_mode {
                 PgSslMode::Disable => {
                     let (client, connection) = config
                         .connect_raw(stream, tokio_postgres::NoTls)
                         .await
-                        .map_err(|err| PostgreSqlAttemptError::Auth(err.to_string()))?;
+                        .map_err(classify_postgres_error)?;
                     tokio::spawn(async move {
                         let _ = connection.await;
                     });
@@ -127,11 +127,11 @@ impl BruteModule for PostgreSqlModule {
                         &mut tls,
                         &host,
                     )
-                    .map_err(|err| PostgreSqlAttemptError::Auth(err.to_string()))?;
+                    .map_err(|err| PostgreSqlAttemptError::Transport(err.to_string()))?;
                     let (client, connection) = config
                         .connect_raw(stream, tls)
                         .await
-                        .map_err(|err| PostgreSqlAttemptError::Auth(err.to_string()))?;
+                        .map_err(classify_postgres_error)?;
                     tokio::spawn(async move {
                         let _ = connection.await;
                     });
@@ -150,28 +150,57 @@ impl BruteModule for PostgreSqlModule {
     }
 }
 
-/// Builds a rustls connector matching the requested verification level.
+/// Classifies a PostgreSQL connection error as a server auth error or transport error.
+///
+/// # Parameters
+///
+/// - `err`: Error returned by `tokio_postgres::Config::connect_raw`.
+///
+/// # Returns
+///
+/// [`PostgreSqlAttemptError::Auth`] when the server returned a database error,
+/// or [`PostgreSqlAttemptError::Transport`] for I/O, TLS, or protocol errors.
+fn classify_postgres_error(err: tokio_postgres::Error) -> PostgreSqlAttemptError {
+    if err.as_db_error().is_some() {
+        PostgreSqlAttemptError::Auth(err.to_string())
+    } else {
+        PostgreSqlAttemptError::Transport(err.to_string())
+    }
+}
+
+/// Builds a rustls connector matching the requested verification level using cached configs.
+///
+/// # Parameters
+///
+/// - `ssl_mode`: Configured PostgreSQL SSL verification mode.
+///
+/// # Returns
+///
+/// A [`MakeRustlsConnect`] backed by a cached [`ClientConfig`].
 fn tls_connector(ssl_mode: PgSslMode) -> MakeRustlsConnect {
-    match ssl_mode {
-        PgSslMode::VerifyFull => {
-            let config = ClientConfig::builder()
+    static VERIFY_FULL_CONFIG: OnceLock<ClientConfig> = OnceLock::new();
+    static REQUIRE_CONFIG: OnceLock<ClientConfig> = OnceLock::new();
+
+    let config = match ssl_mode {
+        PgSslMode::VerifyFull => VERIFY_FULL_CONFIG.get_or_init(|| {
+            ClientConfig::builder()
                 .with_root_certificates(system_roots())
-                .with_no_client_auth();
-            MakeRustlsConnect::new(config)
-        }
-        PgSslMode::Require => {
+                .with_no_client_auth()
+        }),
+        PgSslMode::Require => REQUIRE_CONFIG.get_or_init(|| {
             let mut config = ClientConfig::builder()
                 .with_root_certificates(RootCertStore::empty())
                 .with_no_client_auth();
             config
                 .dangerous()
                 .set_certificate_verifier(Arc::new(AcceptAnyCertificate));
-            MakeRustlsConnect::new(config)
-        }
+            config
+        }),
         PgSslMode::Disable => {
             unreachable!("disable sslmode must not build a TLS connector")
         }
-    }
+    };
+    MakeRustlsConnect::new(config.clone())
 }
 
 /// Returns the bundled Mozilla CA roots used by `verify-full`.

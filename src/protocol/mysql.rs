@@ -75,7 +75,10 @@ impl BruteModule for MySqlModule {
 
                     AttemptOutcome::Success(AttemptSuccess::new("MySQL access!"))
                 }
-                Err(err) => AttemptOutcome::failure(format!("mysql auth failed: {err}")),
+                Err(mysql::Error::MySqlError(err)) => {
+                    AttemptOutcome::failure(format!("mysql auth failed: {err}"))
+                }
+                Err(err) => AttemptOutcome::error(format!("mysql transport failed: {err}")),
             }
         })
         .await

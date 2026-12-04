@@ -169,8 +169,47 @@ fn oracle_connection_outcome(error: OracleError) -> AttemptOutcome {
         OracleError::InvalidLengthIndicator(indicator) => AttemptOutcome::error(format!(
             "oracle-rs received an unsupported Oracle wire-protocol length indicator ({indicator})"
         )),
-        error => AttemptOutcome::failure(format!("oracle authentication failed: {error}")),
+        OracleError::InvalidCredentials => {
+            AttemptOutcome::failure("oracle authentication failed: invalid credentials".to_string())
+        }
+        error => {
+            let detail = error.to_string();
+            if is_oracle_transport_message(&detail) {
+                AttemptOutcome::error(format!("oracle transport failed: {detail}"))
+            } else {
+                AttemptOutcome::failure(format!("oracle authentication failed: {detail}"))
+            }
+        }
     }
+}
+
+/// Returns whether an Oracle error message indicates a network or I/O transport failure.
+///
+/// # Parameters
+///
+/// - `message`: Display string of an [`OracleError`].
+///
+/// # Returns
+///
+/// `true` when `message` matches common socket, DNS, or I/O failure phrases.
+fn is_oracle_transport_message(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    [
+        "connection refused",
+        "connection reset",
+        "connection aborted",
+        "broken pipe",
+        "timed out",
+        "unexpected eof",
+        "failed to lookup",
+        "network is unreachable",
+        "host is unreachable",
+        "no route to host",
+        "i/o error",
+        "os error",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
 }
 
 /// Removes trailing client-side SQL terminators before Oracle driver execution.
