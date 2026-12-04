@@ -105,8 +105,21 @@ async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, String> {
     if let Some(command) = ctx.execute.as_deref() {
         let body = encode_metadata_all();
         let meta = kafka_request(API_METADATA, 1, 3, &body);
-        write_frame(&mut stream, &meta).await?;
-        let reply = read_frame(&mut stream).await?;
+        if let Err(err) = write_frame(&mut stream, &meta).await {
+            return Ok(AttemptSuccess::with_command_error(
+                "Kafka access!",
+                format!("kafka metadata write failed: {err}"),
+            ));
+        }
+        let reply = match read_frame(&mut stream).await {
+            Ok(reply) => reply,
+            Err(err) => {
+                return Ok(AttemptSuccess::with_command_error(
+                    "Kafka access!",
+                    format!("kafka metadata read failed: {err}"),
+                ));
+            }
+        };
         let output = format_metadata(&reply, command);
         return Ok(AttemptSuccess::with_command("Kafka access!", output));
     }
@@ -229,7 +242,8 @@ pub fn is_auth_error(err: &str) -> bool {
     lower.contains("auth:")
         || lower.contains("sasl")
         || lower.contains("authentication")
-        || lower.contains("58")
+        || lower.contains("error 58")
+        || lower.contains("code 58")
 }
 
 async fn connect_stream(

@@ -99,31 +99,33 @@ async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, String> {
         "RabbitMQ access!"
     };
     let success = match ctx.execute.as_deref() {
-        Some(command) => {
-            let channel = connection
-                .open_channel(None)
-                .await
-                .map_err(|err| err.to_string())?;
-            let queue = if command.trim().is_empty() {
-                "brute"
-            } else {
-                command.trim()
-            };
-            match channel
-                .queue_declare(QueueDeclareArguments::new(queue))
-                .await
-            {
-                Ok(Some((name, messages, consumers))) => AttemptSuccess::with_command(
-                    message,
-                    format!("queue={name} messages={messages} consumers={consumers}"),
-                ),
-                Ok(None) => AttemptSuccess::with_command(message, format!("declared {queue}")),
-                Err(err) => AttemptSuccess::with_command_error(
-                    message,
-                    format!("rabbitmq command execution failed: {err}"),
-                ),
+        Some(command) => match connection.open_channel(None).await {
+            Err(err) => AttemptSuccess::with_command_error(
+                message,
+                format!("rabbitmq command execution failed: {err}"),
+            ),
+            Ok(channel) => {
+                let queue = if command.trim().is_empty() {
+                    "brute"
+                } else {
+                    command.trim()
+                };
+                match channel
+                    .queue_declare(QueueDeclareArguments::new(queue))
+                    .await
+                {
+                    Ok(Some((name, messages, consumers))) => AttemptSuccess::with_command(
+                        message,
+                        format!("queue={name} messages={messages} consumers={consumers}"),
+                    ),
+                    Ok(None) => AttemptSuccess::with_command(message, format!("declared {queue}")),
+                    Err(err) => AttemptSuccess::with_command_error(
+                        message,
+                        format!("rabbitmq command execution failed: {err}"),
+                    ),
+                }
             }
-        }
+        },
         None => AttemptSuccess::new(message),
     };
     let _ = connection.close().await;
