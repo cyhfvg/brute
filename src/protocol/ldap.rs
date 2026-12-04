@@ -289,9 +289,14 @@ fn looks_like_dn(text: &str) -> bool {
 }
 
 async fn probe_tcp(ctx: &TargetContext) -> bool {
-    TcpStream::connect((ctx.target_host.as_str(), ctx.port()))
-        .await
-        .is_ok()
+    match ctx.target.proxy.as_ref() {
+        Some(proxy) => crate::proxy::connect_async(proxy, &ctx.target_host, ctx.port())
+            .await
+            .is_ok(),
+        None => TcpStream::connect((ctx.target_host.as_str(), ctx.port()))
+            .await
+            .is_ok(),
+    }
 }
 
 fn is_unauthenticated(ctx: &AttemptContext) -> bool {

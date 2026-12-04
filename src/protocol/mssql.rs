@@ -184,9 +184,14 @@ pub fn is_auth_error(err: &str) -> bool {
 }
 
 async fn probe_tcp(ctx: &TargetContext) -> bool {
-    tokio::net::TcpStream::connect((ctx.target_host.as_str(), ctx.port()))
-        .await
-        .is_ok()
+    match ctx.target.proxy.as_ref() {
+        Some(proxy) => crate::proxy::connect_async(proxy, &ctx.target_host, ctx.port())
+            .await
+            .is_ok(),
+        None => tokio::net::TcpStream::connect((ctx.target_host.as_str(), ctx.port()))
+            .await
+            .is_ok(),
+    }
 }
 
 #[cfg(test)]
