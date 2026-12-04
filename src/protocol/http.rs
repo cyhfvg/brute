@@ -1,5 +1,7 @@
 //! Generic HTTP Basic Auth login and concurrent spray module.
 
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -54,7 +56,7 @@ impl BruteModule for HttpBasicModule {
         let username = ctx.credential.username.clone().unwrap_or_default();
         let password = ctx.credential.password.clone().unwrap_or_default();
         let path = normalize_path(ctx.path.as_deref().unwrap_or("/"));
-        let port = ctx.target.port.unwrap_or(ctx.protocol.default_port());
+        let port = ctx.port();
         let url = build_http_basic_url(self.scheme, &ctx.target_host, port, &path);
 
         let client =
@@ -237,12 +239,53 @@ pub fn build_http_no_redirect_client(
     build_http_client(timeout, scheme, proxy, false)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct HttpClientCacheKey {
+    timeout: Duration,
+    scheme: &'static str,
+    proxy_url: Option<String>,
+    follow_redirects: bool,
+}
+
+/// Maximum cached HTTP client configurations before evicting the cache.
+const HTTP_CLIENT_CACHE_CAP: usize = 64;
+
+/// Builds or reuses a cached `reqwest::Client` for the given transport configuration.
+///
+/// # Parameters
+///
+/// - `timeout`: Per-attempt timeout.
+/// - `scheme`: HTTP or HTTPS URL scheme.
+/// - `proxy`: Optional outbound proxy configuration.
+/// - `follow_redirects`: Whether the client follows HTTP redirects automatically.
+///
+/// # Returns
+///
+/// A cheaply cloned [`Client`] sharing TLS state and connection pools.
+///
+/// # Errors
+///
+/// Returns `reqwest::Error` if constructing a new client fails.
 fn build_http_client(
     timeout: Duration,
     scheme: HttpUrlScheme,
     proxy: Option<&crate::proxy::ProxyConfig>,
     follow_redirects: bool,
 ) -> Result<Client, reqwest::Error> {
+    static CLIENT_CACHE: OnceLock<Mutex<HashMap<HttpClientCacheKey, Client>>> = OnceLock::new();
+    let key = HttpClientCacheKey {
+        timeout,
+        scheme: scheme.as_str(),
+        proxy_url: proxy.map(crate::proxy::ProxyConfig::to_url_string),
+        follow_redirects,
+    };
+    let cache = CLIENT_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some(client) = guard.get(&key)
+    {
+        return Ok(client.clone());
+    }
+
     let mut builder = Client::builder().timeout(timeout);
     if !follow_redirects {
         builder = builder.redirect(reqwest::redirect::Policy::none());
@@ -255,7 +298,14 @@ fn build_http_client(
     if let Some(proxy) = proxy {
         builder = builder.proxy(proxy.to_reqwest_proxy()?);
     }
-    builder.build()
+    let client = builder.build()?;
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= HTTP_CLIENT_CACHE_CAP {
+            guard.clear();
+        }
+        guard.insert(key, client.clone());
+    }
+    Ok(client)
 }
 
 /// Maps an HTTP response status to a credential attempt outcome.
