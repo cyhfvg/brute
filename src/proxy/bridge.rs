@@ -3,7 +3,6 @@
 use std::net::SocketAddr;
 
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::oneshot,
 };
@@ -148,36 +147,21 @@ pub async fn resolve_tcp_endpoint(
     }
 }
 
-/// Bidirectional byte copy between two connected TCP streams until EOF.
-async fn tunnel_copy(left: TcpStream, right: TcpStream) -> std::io::Result<()> {
-    let (mut lr, mut lw) = left.into_split();
-    let (mut rr, mut rw) = right.into_split();
-    let client_to_proxy = async {
-        let mut buf = [0u8; 16 * 1024];
-        loop {
-            let n = lr.read(&mut buf).await?;
-            if n == 0 {
-                let _ = rw.shutdown().await;
-                break;
-            }
-            rw.write_all(&buf[..n]).await?;
-        }
-        Ok::<(), std::io::Error>(())
-    };
-    let proxy_to_client = async {
-        let mut buf = [0u8; 16 * 1024];
-        loop {
-            let n = rr.read(&mut buf).await?;
-            if n == 0 {
-                let _ = lw.shutdown().await;
-                break;
-            }
-            lw.write_all(&buf[..n]).await?;
-        }
-        Ok::<(), std::io::Error>(())
-    };
-    tokio::select! {
-        r = client_to_proxy => r,
-        r = proxy_to_client => r,
-    }
+/// Bidirectional byte copy between two connected TCP streams until both halves close.
+///
+/// # Parameters
+///
+/// - `left`: Accepted local client socket.
+/// - `right`: Tunneled outbound proxy socket.
+///
+/// # Returns
+///
+/// `Ok(())` when both directions reach EOF cleanly.
+///
+/// # Errors
+///
+/// Returns any underlying socket I/O error.
+async fn tunnel_copy(mut left: TcpStream, mut right: TcpStream) -> std::io::Result<()> {
+    let _ = tokio::io::copy_bidirectional(&mut left, &mut right).await?;
+    Ok(())
 }

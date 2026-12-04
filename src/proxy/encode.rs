@@ -1,6 +1,6 @@
 //! Percent-encoding and Base64 helpers used by proxy URL and HTTP CONNECT auth.
 
-/// Decodes a percent-encoded (and `+` → space) URL userinfo component.
+/// Decodes a percent-encoded URL userinfo component without turning `+` into a space.
 ///
 /// # Parameters
 ///
@@ -32,10 +32,6 @@ fn percent_encoding_decode(input: &[u8]) -> Result<Vec<u8>, String> {
                 let l = from_hex(input[i + 2])?;
                 out.push((h << 4) | l);
                 i += 3;
-            }
-            b'+' => {
-                out.push(b' ');
-                i += 1;
             }
             c => {
                 out.push(c);
@@ -127,5 +123,10 @@ mod tests {
         let encoded = percent_encode_userinfo("u@s:p");
         assert_eq!(encoded, "u%40s%3Ap");
         assert_eq!(urlencoding_decode(&encoded).unwrap(), "u@s:p");
+    }
+
+    #[test]
+    fn percent_decode_preserves_literal_plus() {
+        assert_eq!(urlencoding_decode("p+ss+word").unwrap(), "p+ss+word");
     }
 }
