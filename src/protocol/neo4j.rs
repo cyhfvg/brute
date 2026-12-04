@@ -140,7 +140,7 @@ async fn run_cypher(
     let text = response
         .text()
         .await
-        .map_err(|err| Neo4jAttemptError::Command(err.to_string()))?;
+        .map_err(|err| Neo4jAttemptError::Transport(err.to_string()))?;
     Ok(trim_body(&text))
 }
 

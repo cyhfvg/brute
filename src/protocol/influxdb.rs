@@ -152,8 +152,34 @@ pub fn execute_path(command: &str) -> String {
         "ping" => "/ping".to_string(),
         "users" => "/query?q=SHOW%20USERS".to_string(),
         _ if trimmed.starts_with('/') => normalize_path(trimmed),
-        _ => format!("/query?q={}", trimmed.replace(' ', "%20")),
+        _ => format!("/query?q={}", encode_query_component(trimmed)),
     }
+}
+
+/// Percent-encodes an InfluxQL query parameter value.
+///
+/// # Parameters
+///
+/// - `input`: Raw InfluxQL statement.
+///
+/// # Returns
+///
+/// Percent-encoded query value safe for `q=...`.
+///
+/// # Errors
+///
+/// This function does not return errors.
+fn encode_query_component(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for b in input.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
 }
 
 async fn probe_ping(ctx: &TargetContext) -> Option<()> {

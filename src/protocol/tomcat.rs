@@ -23,7 +23,7 @@ impl BruteModule for TomcatManagerModule {
     async fn attempt(&self, ctx: &AttemptContext) -> AttemptOutcome {
         let username = ctx.credential.username.clone().unwrap_or_default();
         let password = ctx.credential.password.clone().unwrap_or_default();
-        let path = normalize_path(ctx.path.as_deref().unwrap_or("/manager/html"));
+        let path = super::http::normalize_path(ctx.path.as_deref().unwrap_or("/manager/html"));
         let url = super::http::build_http_basic_url(
             ctx.url_scheme,
             &ctx.target_host,
@@ -72,11 +72,3 @@ impl BruteModule for TomcatManagerModule {
     }
 }
 
-/// Ensures the request path is absolute.
-fn normalize_path(path: &str) -> String {
-    if path.starts_with('/') {
-        path.to_string()
-    } else {
-        format!("/{path}")
-    }
-}

@@ -115,7 +115,15 @@ async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, String> {
         if let Some(cookie) = cookie.as_deref() {
             req = req.header(header::COOKIE, cookie);
         }
-        let response = req.send().await.map_err(|err| err.to_string())?;
+        let response = match req.send().await {
+            Ok(response) => response,
+            Err(err) => {
+                return Ok(AttemptSuccess::with_command_error(
+                    message,
+                    format!("kibana command failed: {err}"),
+                ));
+            }
+        };
         let status = response.status();
         let body = response.text().await.unwrap_or_default();
         if status.is_success() {

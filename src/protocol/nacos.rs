@@ -123,7 +123,7 @@ async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, NacosAttem
             .text()
             .await
             .map_err(|err| NacosAttemptError::Transport(err.to_string()))?;
-        if is_nacos_auth_error(status, &body) || status.is_server_error() {
+        if is_nacos_auth_error(status, &body) {
             return Err(NacosAttemptError::Auth(
                 "invalid username or password".to_string(),
             ));

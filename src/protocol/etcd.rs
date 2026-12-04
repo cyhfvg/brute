@@ -95,7 +95,15 @@ async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, String> {
         if let Some(token) = token.as_deref() {
             req = req.header(header::AUTHORIZATION, token);
         }
-        let response = req.send().await.map_err(|err| err.to_string())?;
+        let response = match req.send().await {
+            Ok(response) => response,
+            Err(err) => {
+                return Ok(AttemptSuccess::with_command_error(
+                    message,
+                    format!("etcd command failed: {err}"),
+                ));
+            }
+        };
         let status = response.status();
         let body = response.text().await.unwrap_or_default();
         if status.is_success() && !is_etcd_error(&body) {
@@ -133,7 +141,7 @@ async fn authenticate(
         return Err(format!("auth:{text}"));
     }
     if !status.is_success() {
-        return Err(format!("auth:authenticate {status} {text}"));
+        return Err(format!("authenticate {status} {text}"));
     }
     let value: serde_json::Value =
         serde_json::from_str(&text).map_err(|err| format!("auth:{err}"))?;
@@ -299,8 +307,16 @@ async fn probe_version(ctx: &TargetContext) -> Option<String> {
     let client = target_http_client(ctx).ok()?;
     let url = http_target_url(ctx, "/version");
     let response = client.get(&url).send().await.ok()?;
+    let status = response.status();
     let body = response.text().await.ok()?;
-    parse_version_banner(&body).or(Some("etcd".to_string()))
+    if let Some(banner) = parse_version_banner(&body) {
+        return Some(banner);
+    }
+    if status.is_success() || status == StatusCode::UNAUTHORIZED {
+        Some("etcd".to_string())
+    } else {
+        None
+    }
 }
 
 fn success_message(unauthenticated: bool) -> &'static str {
