@@ -324,7 +324,9 @@ fn apply_options(request: &mut SprayRequest, options: ProtocolOptions) -> anyhow
         request.proxy = Some(ProxyConfig::parse(&proxy).map_err(anyhow::Error::msg)?);
     }
     request.workspace = options.workspace;
-    request.execute = options.execute;
+    if let Some(execute) = options.execute {
+        request.execute = Some(execute);
+    }
     request.path = options.path;
     if let Some(scheme) = options.url_scheme {
         request.url_scheme = crate::engine::parse_http_scheme(&scheme)?;
@@ -553,5 +555,23 @@ mod tests {
         assert_eq!(options.timeout_ms, 5_000);
         assert_eq!(options.delay_ms, 40);
         assert_eq!(options.jitter_ms, 0);
+    }
+
+    /// Verifies execute_command keeps its command when options.execute is omitted.
+    #[test]
+    fn execute_command_params_preserve_command() {
+        let params = ExecuteCommandParams {
+            protocol: "ssh".into(),
+            target: "10.0.0.8".into(),
+            username: Some("root".into()),
+            password: Some("toor".into()),
+            credential_id: None,
+            command: "id".into(),
+            options: ProtocolOptions::default(),
+        };
+        let request = params
+            .into_request()
+            .expect("execute params should convert");
+        assert_eq!(request.execute.as_deref(), Some("id"));
     }
 }

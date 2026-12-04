@@ -259,12 +259,22 @@ impl BruteMcp {
             ),
             None => None,
         };
+        let timeout_ms = params.timeout_ms.unwrap_or(5_000);
+        if timeout_ms == 0 {
+            return Err(ErrorData::invalid_params("timeout_ms must be >= 1", None));
+        }
+        let expanded = crate::targets::expand_target_spec(&params.target)
+            .map_err(|err| ErrorData::invalid_params(err.to_string(), None))?;
+        let target = expanded
+            .into_iter()
+            .next()
+            .ok_or_else(|| ErrorData::invalid_params("target must not be empty", None))?;
         let effective_port = params.port.unwrap_or_else(|| protocol.default_port());
         let banner = probe_target(
             protocol,
-            params.target.clone(),
+            target.clone(),
             params.port,
-            params.timeout_ms.unwrap_or(5_000),
+            timeout_ms,
             proxy,
             url_scheme,
             &cancel,
@@ -272,7 +282,7 @@ impl BruteMcp {
         .await;
         to_json(&serde_json::json!({
             "protocol": protocol.as_str(),
-            "host": params.target,
+            "host": target,
             "port": effective_port,
             "banner": banner,
             "online": banner.is_some(),
