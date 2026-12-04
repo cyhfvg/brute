@@ -261,17 +261,24 @@ fn portable_to_csv(records: &[PortableCredential]) -> String {
     csv
 }
 
-/// Parses portable credentials from CSV text.
+/// Parses portable credentials from CSV text, including multi-line quoted fields.
 fn parse_portable_csv(text: &str) -> Result<Vec<PortableCredential>> {
+    let header_cols: Vec<&str> = PORTABLE_CSV_HEADER.split(',').collect();
+    let rows = crate::csv::parse_records(text)?;
     let mut records = Vec::new();
-    for (index, line) in text.lines().enumerate() {
-        if index == 0 && line.trim() == PORTABLE_CSV_HEADER {
+    for (index, fields) in rows.into_iter().enumerate() {
+        if index == 0
+            && fields.len() == header_cols.len()
+            && fields
+                .iter()
+                .zip(header_cols.iter())
+                .all(|(actual, expected)| actual.trim() == *expected)
+        {
             continue;
         }
-        if line.trim().is_empty() {
+        if fields.len() == 1 && fields[0].trim().is_empty() {
             continue;
         }
-        let fields = crate::csv::parse_line(line)?;
         if fields.len() != 5 {
             bail!(
                 "expected 5 CSV columns (protocol,host,port,username,password), got {}",

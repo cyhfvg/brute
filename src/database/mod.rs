@@ -11,9 +11,10 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::{cli::Protocol, credentials::CredentialSet};
 
+pub(crate) use store::build_conn_url;
 use store::{
-    build_conn_url, prepare_store_directory, query_saved, restrict_database_file,
-    restrict_store_directory, saved_credential_from_row,
+    prepare_store_directory, query_saved, restrict_database_file, restrict_store_directory,
+    saved_credential_from_row,
 };
 
 /// Default workspace name used when the database is first created.

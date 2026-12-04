@@ -34,7 +34,7 @@ use super::SavedCredential;
 /// ```ignore
 /// let url = build_conn_url("ssh", &cred, "192.168.5.5", 22);
 /// ```
-pub(super) fn build_conn_url(
+pub(crate) fn build_conn_url(
     protocol: &str,
     credential: &CredentialSet,
     host: &str,

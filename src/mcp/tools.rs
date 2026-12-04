@@ -49,7 +49,7 @@ pub struct ProtocolOptions {
 /// Parameters for a single-account validity check.
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 pub struct VerifyAccountParams {
-    /// Protocol name: ssh, ftp, mysql, postgresql, redis, oracle, tomcat, smb, rdp, winrm, http, vnc, zookeeper, memcached, mongodb, elasticsearch, docker, snmp, activemq, rabbitmq, rsync, mssql, kafka, kibana, nfs.
+    /// Protocol name: ssh, ftp, mysql, postgresql, redis, oracle, tomcat, smb, rdp, winrm, http, vnc, zookeeper, memcached, mongodb, elasticsearch, docker, snmp, activemq, rabbitmq, rsync, mssql, kafka, kibana, nfs, telnet, ldap, grafana, prometheus, jenkins, couchdb, clickhouse, neo4j, etcd, influxdb, solr, minio, nacos, nexus, jboss, druid, spark, hadoop, kubelet, gitlab, harbor, weblogic, websphere.
     pub protocol: String,
     /// Target IPv4 address, IPv4 CIDR, hostname, FQDN, or target-file path. IPv6 is not supported.
     pub target: String,
@@ -124,7 +124,7 @@ impl ExecuteCommandParams {
 /// Parameters for a multi-account password spray.
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 pub struct SprayPasswordsParams {
-    /// Protocol name: ssh, ftp, mysql, postgresql, redis, oracle, tomcat, smb, rdp, winrm, http, vnc, zookeeper, memcached, mongodb, elasticsearch, docker, snmp, activemq, rabbitmq, rsync, mssql, kafka, kibana, nfs.
+    /// Protocol name: ssh, ftp, mysql, postgresql, redis, oracle, tomcat, smb, rdp, winrm, http, vnc, zookeeper, memcached, mongodb, elasticsearch, docker, snmp, activemq, rabbitmq, rsync, mssql, kafka, kibana, nfs, telnet, ldap, grafana, prometheus, jenkins, couchdb, clickhouse, neo4j, etcd, influxdb, solr, minio, nacos, nexus, jboss, druid, spark, hadoop, kubelet, gitlab, harbor, weblogic, websphere.
     pub protocol: String,
     /// Target IPv4 hosts, IPv4 CIDR prefixes, and/or target-file paths. IPv6 is not supported.
     pub targets: Vec<String>,

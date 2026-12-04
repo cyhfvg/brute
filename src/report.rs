@@ -65,19 +65,18 @@ fn to_csv(successes: &[AttemptRecord]) -> String {
     csv
 }
 
-/// Serializes successes as scanner-friendly connection URLs.
+/// Serializes successes as percent-encoded connection URLs, preserving Oracle identifiers.
 fn to_text(successes: &[AttemptRecord]) -> String {
     successes
         .iter()
         .map(|record| {
-            format!(
-                "{}://{}:{}@{}:{}",
-                record.protocol,
-                record.username.as_deref().unwrap_or(""),
-                record.password.as_deref().unwrap_or(""),
-                record.host,
-                record.port
-            )
+            let credential = crate::credentials::CredentialSet {
+                username: record.username.clone(),
+                password: record.password.clone(),
+                service_name: record.service_name.clone(),
+                sid: record.sid.clone(),
+            };
+            crate::database::build_conn_url(&record.protocol, &credential, &record.host, record.port)
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -123,7 +122,20 @@ mod tests {
     #[test]
     fn text_emits_connection_urls_per_line() {
         let text = to_text(&[sample()]);
-        assert_eq!(text, "ssh://root:s3,cret\"x@192.168.5.5:22");
+        assert_eq!(text, "ssh://root:s3%2Ccret%22x@192.168.5.5:22");
+    }
+
+    #[test]
+    fn text_preserves_oracle_service_name_and_sid() {
+        let mut oracle = sample();
+        oracle.protocol = "oracle".to_string();
+        oracle.port = 1521;
+        oracle.password = Some("p@ss".to_string());
+        oracle.service_name = Some("ORCLPDB1".to_string());
+        assert_eq!(
+            to_text(&[oracle]),
+            "oracle://root:p%40ss@192.168.5.5:1521?service=ORCLPDB1"
+        );
     }
 
     #[test]
