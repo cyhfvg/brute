@@ -251,12 +251,13 @@ Ctrl-C 与 MCP 请求取消共用 `CancellationToken`。取消后不再领取新
 
 ### 局域网 Gitea CI
 
-通过局域网 Gitea 仓库（默认 `brute-ci`）在本地/局域网 runner 上触发 Linux 与 Windows 原生验证编译：
+通过局域网 Gitea 仓库（配置在 `scripts/ci.env` 中，默认 `brute-ci`）在本地/局域网 runner 上触发 Linux 与 Windows 原生验证编译：
 
-- `scripts/linux_ci_loop.sh`：将工作区快照（遵循 `.gitignore`）强推至 `ci/snapshot-linux`，触发 `.gitea/workflows/linux-build.yml`（`ubuntu-latest`），轮询等待运行完成并保存日志到 `/tmp/linux-ci.log`。
-- `scripts/win_ci_loop.sh`：将工作区快照强推至 `ci/snapshot`，触发 `.gitea/workflows/windows-build.yml`（`windows-host`，`x86_64-pc-windows-msvc` + `sccache`），轮询等待运行完成并保存日志到 `/tmp/win-ci.log`。
+- `scripts/ci.env`：集中存放项目相关的 CI 变量（`GITEA_REPO`、分支、workflow 名称/文件、缓存目录、日志路径与轮询参数），支持外部环境变量覆盖；使 `linux_ci_loop.sh` 与 `win_ci_loop.sh` 可无修改复用到其它项目。
+- `scripts/linux_ci_loop.sh`：自动加载 `scripts/ci.env`（可用 `CI_ENV_FILE` 覆盖），将工作区快照（遵循 `.gitignore`）强推至 `ci/snapshot-linux`，触发 `.gitea/workflows/linux-build.yml`（`ubuntu-latest`），轮询等待运行完成并保存日志到 `/tmp/linux-ci.log`。
+- `scripts/win_ci_loop.sh`：自动加载 `scripts/ci.env`（可用 `CI_ENV_FILE` 覆盖），将工作区快照强推至 `ci/snapshot`，触发 `.gitea/workflows/windows-build.yml`（`windows-host`，`x86_64-pc-windows-msvc` + `sccache`），轮询等待运行完成并保存日志到 `/tmp/win-ci.log`。
 
-运行前需配置环境变量 `GITEA_URL`、`GITEA_USER`、`GITEA_TOKEN`（可选覆盖 `GITEA_REPO`，默认 `brute-ci`）。
+运行前需配置环境变量 `GITEA_URL`、`GITEA_USER`、`GITEA_TOKEN`。
 
 ## 输出前缀
 

@@ -42,17 +42,19 @@ Required environment:
   GITEA_URL     Absolute http(s) URL of the Gitea instance, no credentials.
   GITEA_USER    Repository owner.
   GITEA_TOKEN   Personal access token with push and Actions read access.
+  GITEA_REPO    Repository name (may be set in CI_ENV_FILE).
 
 Optional environment:
-  GITEA_REPO           Repository name (default: brute-ci).
+  CI_ENV_FILE            Env file to load before reading variables
+                         (default: scripts/ci.env if present).
   LINUX_CI_BRANCH        Snapshot branch (default: ci/snapshot-linux).
   LINUX_CI_WORKFLOW_NAME Run name to wait for (default: Linux Build).
   LINUX_CI_WORKFLOW_FILE Workflow file to wait for (default: linux-build.yml).
   LINUX_CI_CACHE_DIR     Throwaway git cache outside the project tree
-                       (default: ~/.cache/brute-linux-ci).
+                         (default: ~/.cache/<GITEA_REPO>-linux-ci).
   LINUX_CI_LOG_FILE      Job log path (default: /tmp/linux-ci.log).
-  POLL_INTERVAL        Seconds between polls (default: 5).
-  MAX_WAIT_SECONDS     Give up after this many seconds (default: 1800).
+  POLL_INTERVAL          Seconds between polls (default: 5).
+  MAX_WAIT_SECONDS       Give up after this many seconds (default: 1800).
 
 Exit codes:
   0  The run's Linux build succeeded.
@@ -630,6 +632,19 @@ prepare_cache() {
     printf '%s\n' "${cache_real}"
 }
 
+load_ci_env() {
+    local env_file
+    if [[ -n "${CI_ENV_FILE:-}" ]]; then
+        env_file="${CI_ENV_FILE}"
+        [[ -f "${env_file}" ]] || die "CI_ENV_FILE not found: ${env_file}"
+    else
+        env_file="${SCRIPT_DIR}/ci.env"
+        [[ -f "${env_file}" ]] || return 0
+    fi
+    # shellcheck disable=SC1090
+    . "${env_file}"
+}
+
 main() {
     local cache manifest poll_rc
     umask 077
@@ -648,12 +663,13 @@ main() {
     trap 'on_error "${LINENO}"' ERR
     trap cleanup EXIT
 
-    GITEA_REPO="${GITEA_REPO:-brute-ci}"
+    load_ci_env
+
+    GITEA_REPO="${GITEA_REPO:-}"
     BRANCH_NAME="${LINUX_CI_BRANCH:-ci/snapshot-linux}"
     WORKFLOW_NAME="${LINUX_CI_WORKFLOW_NAME:-Linux Build}"
     WORKFLOW_FILE="${LINUX_CI_WORKFLOW_FILE:-linux-build.yml}"
     LOG_FILE="${LINUX_CI_LOG_FILE:-/tmp/linux-ci.log}"
-    LINUX_CI_CACHE_DIR="${LINUX_CI_CACHE_DIR:-${HOME}/.cache/brute-linux-ci}"
     POLL_INTERVAL="${POLL_INTERVAL:-5}"
     MAX_WAIT_SECONDS="${MAX_WAIT_SECONDS:-1800}"
 
@@ -675,6 +691,7 @@ main() {
     case "${BRANCH_NAME}" in
         *[[:space:]]*|*$'\n'*|*..*) die "invalid LINUX_CI_BRANCH" ;;
     esac
+    LINUX_CI_CACHE_DIR="${LINUX_CI_CACHE_DIR:-${HOME}/.cache/${GITEA_REPO}-linux-ci}"
     require_uint POLL_INTERVAL "${POLL_INTERVAL}"
     require_uint MAX_WAIT_SECONDS "${MAX_WAIT_SECONDS}"
     export GITEA_USER GITEA_TOKEN
@@ -684,7 +701,7 @@ main() {
     require_command python3
 
     if [[ "${BRANCH_NAME}" != "ci/snapshot-linux" ]]; then
-        log "warning: .gitea/workflows/linux-build.yml triggers ci/snapshot-linux, not ${BRANCH_NAME}"
+        log "warning: .gitea/workflows/${WORKFLOW_FILE} triggers ci/snapshot-linux, not ${BRANCH_NAME}"
     fi
 
     REPO_API="$(build_repo_api "${GITEA_URL}" "${GITEA_USER}" "${GITEA_REPO}")" \
@@ -720,7 +737,7 @@ main() {
             if [[ -n "${TARGET_ID}" ]]; then
                 fail 2 "timed out waiting for run ${TARGET_ID} (status=${TARGET_STATUS}, conclusion=${TARGET_CONCLUSION}). See ${LOG_FILE}"
             fi
-            fail 2 "timed out waiting for a run of ${HEAD_SHA} on ${GITEA_USER}/${GITEA_REPO}. Actions must be enabled, .gitea/workflows/linux-build.yml must trigger ${BRANCH_NAME}, and a runner with label ubuntu-latest must be online."
+            fail 2 "timed out waiting for a run of ${HEAD_SHA} on ${GITEA_USER}/${GITEA_REPO}. Actions must be enabled, .gitea/workflows/${WORKFLOW_FILE} must trigger ${BRANCH_NAME}, and a runner with label ubuntu-latest must be online."
             ;;
     esac
 }
