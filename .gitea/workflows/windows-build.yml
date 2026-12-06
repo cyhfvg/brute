@@ -18,6 +18,7 @@ env:
   BINARY_NAME: brute
   CARGO_TERM_COLOR: always
   TARGET: x86_64-pc-windows-msvc
+  CARGO_PROFILE_DEV_DEBUG: "0"
   RUSTC_WRAPPER: sccache
   SCCACHE_DIR: C:\gitea-runner\sccache
 
