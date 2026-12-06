@@ -52,7 +52,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          cargo clippy --locked --all-targets --all-features -- -D warnings
+          cargo clippy --locked --target $env:TARGET --all-targets --all-features -- -D warnings
 
       - name: Run test suite
         shell: pwsh
