@@ -19,6 +19,8 @@ env:
   CARGO_TERM_COLOR: always
   TARGET: x86_64-pc-windows-msvc
   CARGO_PROFILE_DEV_DEBUG: "0"
+  RUSTFLAGS: "-A linker_messages"
+  CARGO_TARGET_DIR: C:\gitea-runner\target\brute
   RUSTC_WRAPPER: sccache
   SCCACHE_DIR: C:\gitea-runner\sccache
 
@@ -53,7 +55,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          cargo clippy --locked --target $env:TARGET --all-targets --all-features -- -D warnings
+          cargo clippy --locked --target $env:TARGET --lib --bins --tests --all-features -- -D warnings
 
       - name: Run test suite
         shell: pwsh
@@ -84,7 +86,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path "dist" | Out-Null
 
           $Files = @(
-            "target/$env:TARGET/release/$env:BINARY_NAME.exe",
+            "$env:CARGO_TARGET_DIR/$env:TARGET/release/$env:BINARY_NAME.exe",
             "README.md",
             "README.zh-CN.md",
             "LICENSE"

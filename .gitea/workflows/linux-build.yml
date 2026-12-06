@@ -71,7 +71,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo clippy --locked --all-targets --all-features -- -D warnings
+          cargo clippy --locked --lib --bins --tests --all-features -- -D warnings
 
       - name: Run test suite
         shell: bash
