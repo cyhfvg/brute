@@ -1,0 +1,107 @@
+name: Windows Build
+
+on:
+  push:
+    branches:
+      # Snapshot branch from scripts/win_ci_loop.sh. Tag pushes stay release builds.
+      - ci/snapshot
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: false
+        type: string
+
+env:
+  BINARY_NAME: brute
+  CARGO_TERM_COLOR: always
+  TARGET: x86_64-pc-windows-msvc
+  RUSTC_WRAPPER: sccache
+  SCCACHE_DIR: C:\gitea-runner\sccache
+
+jobs:
+  build-windows:
+    name: Build ${{ env.TARGET }}
+    runs-on: windows-host
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check Rust & MSVC toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # Prefer Strawberry Perl over Git/MSYS perl for vendored OpenSSL.
+          $strawberry = 'C:\Strawberry\perl\bin'
+          if (Test-Path (Join-Path $strawberry 'perl.exe')) {
+            $strawberry | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            $env:PATH = "$strawberry;$env:PATH"
+          }
+          rustc --version
+          cargo --version
+
+      - name: Check formatting
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cargo fmt --check
+
+      - name: Lint with clippy
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cargo clippy --locked --all-targets --all-features -- -D warnings
+
+      - name: Run test suite
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cargo test --locked --target $env:TARGET
+
+      - name: Build release binary
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cargo build --locked --release --target $env:TARGET --bin $env:BINARY_NAME
+
+      - name: Show sccache stats
+        shell: pwsh
+        run: sccache --show-stats
+        
+      - name: Package release zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $RawRef = if ($env:INPUT_TAG) { $env:INPUT_TAG } elseif ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "v0.0.0-local" }
+          $TagName = [regex]::Replace($RawRef, "[^0-9A-Za-z._-]", "-")
+          if ([string]::IsNullOrWhiteSpace($TagName)) { $TagName = "v0.0.0-local" }
+          $AssetBase = "$env:BINARY_NAME-$TagName-$env:TARGET"
+
+          if (Test-Path "dist") { Remove-Item -Recurse -Force "dist" }
+          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
+
+          $Files = @(
+            "target/$env:TARGET/release/$env:BINARY_NAME.exe",
+            "README.md",
+            "README.zh-CN.md",
+            "LICENSE"
+          )
+          foreach ($f in $Files) {
+            if (Test-Path $f) { Copy-Item $f -Destination "dist\" -Force }
+          }
+
+          $ZipPath = Join-Path (Get-Location) "$AssetBase.zip"
+          if (Test-Path $ZipPath) { Remove-Item $ZipPath -Force }
+          Compress-Archive -Path "dist\*" -DestinationPath $ZipPath -CompressionLevel Optimal
+          Test-Path $ZipPath | Out-Null
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v3
+        with:
+          name: release-x86_64-pc-windows-msvc
+          path: ${{ env.BINARY_NAME }}-*.zip
+          if-no-files-found: error

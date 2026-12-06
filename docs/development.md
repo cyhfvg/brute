@@ -249,6 +249,15 @@ Ctrl-C 与 MCP 请求取消共用 `CancellationToken`。取消后不再领取新
 
 各 target 共用 checkout / toolchain / cache / `cargo build --locked --release` / 打包 / artifact 上传步骤；打包脚本统一 `shell: bash`。Linux 额外安装 apt 依赖。Windows MSVC 因 `openssl` vendored 源码编译需要完整 Perl 与 NASM：安装 NASM，并将镜像自带的 Strawberry Perl 前置到 `PATH`；**构建步骤使用 `pwsh`**，避免 `shell: bash` 优先命中 Git/MSYS 残缺 `perl`（会报缺少 `Locale::Maketext::Simple`）。`publish` job 在 `ubuntu-latest` 汇总 artifact、生成 `SHA256SUMS.txt` 与 release notes，再通过 `softprops/action-gh-release` 发布。
 
+### 局域网 Gitea CI
+
+通过局域网 Gitea 仓库（默认 `brute-ci`）在本地/局域网 runner 上触发 Linux 与 Windows 原生验证编译：
+
+- `scripts/linux_ci_loop.sh`：将工作区快照（遵循 `.gitignore`）强推至 `ci/snapshot-linux`，触发 `.gitea/workflows/linux-build.yml`（`ubuntu-latest`），轮询等待运行完成并保存日志到 `/tmp/linux-ci.log`。
+- `scripts/win_ci_loop.sh`：将工作区快照强推至 `ci/snapshot`，触发 `.gitea/workflows/windows-build.yml`（`windows-host`，`x86_64-pc-windows-msvc` + `sccache`），轮询等待运行完成并保存日志到 `/tmp/win-ci.log`。
+
+运行前需配置环境变量 `GITEA_URL`、`GITEA_USER`、`GITEA_TOKEN`（可选覆盖 `GITEA_REPO`，默认 `brute-ci`）。
+
 ## 输出前缀
 
 控制台固定前缀仅显示协议、目标和端口；协议专属的探测信息使用独立输出行，避免不可靠或重复的通用主机名列。

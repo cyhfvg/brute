@@ -69,11 +69,15 @@ main() {
     [[ -f "${MANIFEST_PATH}" ]] || die "missing manifest: ${MANIFEST_PATH}"
 
     log "checking shell script syntax"
-    bash -n "${SCRIPT_DIR}/local_build.sh" "${SCRIPT_DIR}/pre_commit_check.sh"
+    bash -n \
+        "${SCRIPT_DIR}/local_build.sh" \
+        "${SCRIPT_DIR}/pre_commit_check.sh" \
+        "${SCRIPT_DIR}/linux_ci_loop.sh" \
+        "${SCRIPT_DIR}/win_ci_loop.sh"
 
     log "keeping protocol labs out of CI workflows"
     local workflow
-    for workflow in "${PROJECT_ROOT}/.github/workflows/"*.yml; do
+    for workflow in "${PROJECT_ROOT}/.github/workflows/"*.yml "${PROJECT_ROOT}/.gitea/workflows/"*.yml; do
         [[ -f "${workflow}" ]] || continue
         if grep -E -n 'tests/docker|docker-compose|docker compose' "${workflow}"; then
             die "protocol docker labs must stay out of ${workflow}"
