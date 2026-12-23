@@ -106,7 +106,7 @@ pub fn try_vnc_rfb_login(
 /// # Parameters
 ///
 /// - `stream`: Connected TCP stream positioned at the start of the RFB session.
-/// - `password`: Password for security type 2 (ignored for type None).
+/// - `password`: Password for security type 2; must be empty when security type None is selected.
 ///
 /// # Returns
 ///
@@ -114,8 +114,8 @@ pub fn try_vnc_rfb_login(
 ///
 /// # Errors
 ///
-/// Returns a human-readable error string for protocol/transport problems and
-/// unsupported security types.
+/// Returns a human-readable error string for protocol/transport problems,
+/// unsupported security types, or when a password was supplied to a `None`-only server.
 ///
 /// # Examples
 ///
@@ -144,9 +144,8 @@ pub fn rfb_authenticate(
 
     // RFB 3.3 sends a single u32 security type; 3.7/3.8 send a type list.
     let version_str = String::from_utf8_lossy(&server_version);
-    let use_list = version_str.contains("003.007")
-        || version_str.contains("003.008")
-        || version_str.contains("003.889"); // some Tight variants
+    let is_rfb_38 = version_str.contains("003.008") || version_str.contains("003.889");
+    let use_list = version_str.contains("003.007") || is_rfb_38;
 
     let selected = if use_list {
         select_security_type_from_list(stream)?
@@ -156,9 +155,16 @@ pub fn rfb_authenticate(
 
     match selected {
         SEC_TYPE_NONE => {
-            // RFB 3.8 still sends SecurityResult after type None.
-            if use_list {
-                read_security_result(stream)
+            if !password.is_empty() {
+                return Err("vnc server requires no authentication".to_string());
+            }
+            // RFC 6143 §7.1.3 / §7.2.1: RFB 3.8 sends a 4-byte SecurityResult after type None;
+            // RFB 3.3 and 3.7 proceed directly to ClientInit without SecurityResult.
+            if is_rfb_38 {
+                match read_security_result(stream)? {
+                    RfbAuthResult::Accepted | RfbAuthResult::NoAuth => Ok(RfbAuthResult::NoAuth),
+                    rejected @ RfbAuthResult::Rejected(_) => Ok(rejected),
+                }
             } else {
                 Ok(RfbAuthResult::NoAuth)
             }
@@ -341,6 +347,77 @@ fn handle_mock_vnc_client(stream: &mut TcpStream, expected_password: &str) -> st
     Ok(())
 }
 
+/// Runs a minimal RFB 003.008 server offering only security type None.
+///
+/// # Parameters
+///
+/// This function takes no parameters.
+///
+/// # Returns
+///
+/// Bound TCP port on `127.0.0.1`.
+///
+/// # Errors
+///
+/// Panics on bind failure (test helper only).
+///
+/// # Examples
+///
+/// ```ignore
+/// let port = spawn_mock_vnc_noauth_server();
+/// let outcome = try_vnc_rfb_login("127.0.0.1", port, "", Duration::from_secs(2), None);
+/// ```
+#[cfg(test)]
+pub fn spawn_mock_vnc_noauth_server() -> u16 {
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock vnc");
+    let port = listener.local_addr().expect("local addr").port();
+    std::thread::spawn(move || {
+        for _ in 0..32 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+            let _ = handle_mock_vnc_noauth_client(&mut stream);
+        }
+    });
+    std::thread::sleep(Duration::from_millis(20));
+    port
+}
+
+/// Serves one mock RFB 003.008 handshake advertising security type None (`1`) and `SecurityResult = 0`.
+///
+/// # Parameters
+///
+/// - `stream`: Accepted client TCP stream.
+///
+/// # Returns
+///
+/// `Ok(())` when the handshake and `SecurityResult` write succeed.
+///
+/// # Errors
+///
+/// Returns [`std::io::Error`] if the peer disconnects early or socket writes fail.
+///
+/// # Examples
+///
+/// ```ignore
+/// handle_mock_vnc_noauth_client(&mut stream)?;
+/// ```
+#[cfg(test)]
+fn handle_mock_vnc_noauth_client(stream: &mut TcpStream) -> std::io::Result<()> {
+    stream.write_all(b"RFB 003.008\n")?;
+    let mut client_ver = [0u8; 12];
+    stream.read_exact(&mut client_ver)?;
+    stream.write_all(&[1, SEC_TYPE_NONE])?;
+    let mut chosen = [0u8; 1];
+    stream.read_exact(&mut chosen)?;
+    stream.write_all(&0u32.to_be_bytes())?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -422,6 +499,35 @@ mod tests {
             SEC_TYPE_NONE
         };
         assert_eq!(selected, SEC_TYPE_VNC_AUTH);
+    }
+
+    /// Security type None with an empty password is a real success.
+    #[test]
+    fn no_auth_with_empty_password_succeeds() {
+        let port = spawn_mock_vnc_noauth_server();
+        let outcome = try_vnc_rfb_login("127.0.0.1", port, "", Duration::from_secs(2), None);
+        match outcome {
+            AttemptOutcome::Success(s) => {
+                assert!(s.message.contains("no authentication"), "{:?}", s.message);
+            }
+            other => panic!("expected Success, got {other:?}"),
+        }
+    }
+
+    /// Security type None rejects a supplied password instead of accepting it.
+    #[test]
+    fn no_auth_rejects_supplied_password() {
+        let port = spawn_mock_vnc_noauth_server();
+        let outcome = try_vnc_rfb_login("127.0.0.1", port, "secret", Duration::from_secs(2), None);
+        match outcome {
+            AttemptOutcome::Error(message) => {
+                assert!(
+                    message.contains("vnc server requires no authentication"),
+                    "{message}"
+                );
+            }
+            other => panic!("expected Error, got {other:?}"),
+        }
     }
 
     /// Concurrent RFB attempts against the mock server do not require a global lock.

@@ -9,7 +9,7 @@ use reqwest::{StatusCode, header};
 use crate::cli::HttpUrlScheme;
 
 use super::http_attempt::{
-    attempt_http_client, credentials_absent, http_service_url, target_http_client,
+    credentials_absent, http_service_url, open_attempt_client_no_redirect, target_http_client,
 };
 use super::{AttemptContext, AttemptOutcome, AttemptSuccess, BruteModule, TargetContext};
 
@@ -65,7 +65,9 @@ impl BruteModule for KibanaModule {
             async {
                 attempt_once(ctx).await.map_err(|err| {
                     if is_auth_error(&err) {
-                        crate::protocol::http_attempt::HttpAttemptFailure::Auth(err)
+                        crate::protocol::http_attempt::HttpAttemptFailure::Auth(
+                            err.trim_start_matches("auth:").to_string(),
+                        )
                     } else {
                         crate::protocol::http_attempt::HttpAttemptFailure::Transport(err)
                     }
@@ -79,8 +81,12 @@ impl BruteModule for KibanaModule {
 /// Runs one Kibana login or anonymous status probe, then optional `-x`.
 async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, String> {
     let unauthenticated = credentials_absent(ctx);
-    let client = attempt_http_client(ctx).map_err(|err| err.to_string())?;
-    let port = ctx.target.port.unwrap_or(ctx.protocol.default_port());
+    let client = open_attempt_client_no_redirect(ctx).map_err(|err| match err {
+        super::http_attempt::HttpAttemptFailure::Auth(err) => err,
+        super::http_attempt::HttpAttemptFailure::Transport(err) => err,
+        super::http_attempt::HttpAttemptFailure::Command(err) => err,
+    })?;
+    let port = ctx.port();
     let cookie = if unauthenticated {
         let url = status_url(ctx.url_scheme, &ctx.target_host, port);
         let response = client
@@ -89,10 +95,11 @@ async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, String> {
             .send()
             .await
             .map_err(|err| err.to_string())?;
-        if super::http_auth::classify_http_auth_status(
-            response.status(),
-            super::http_auth::HttpForbiddenPolicy::AuthFailure,
-        ) == super::http_auth::HttpAuthDecision::AuthFailure
+        if response.status().is_redirection()
+            || super::http_auth::classify_http_auth_status(
+                response.status(),
+                super::http_auth::HttpForbiddenPolicy::AuthFailure,
+            ) == super::http_auth::HttpAuthDecision::AuthFailure
         {
             return Err(format!("auth:anonymous status {}", response.status()));
         }
@@ -137,6 +144,29 @@ async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, String> {
     Ok(AttemptSuccess::new(message))
 }
 
+/// Performs a Kibana `/internal/security/login` POST and extracts the session cookie.
+///
+/// # Parameters
+///
+/// - `client`: No-redirect HTTP client.
+/// - `host`: Target Kibana hostname or IPv4 address.
+/// - `port`: Target Kibana TCP port.
+/// - `ctx`: Attempt context containing username and password.
+///
+/// # Returns
+///
+/// Semicolon-joined non-empty session cookie string.
+///
+/// # Errors
+///
+/// Returns `auth:...` on `401`/`403` or `2xx` without a non-empty session cookie, and a
+/// transport error message otherwise.
+///
+/// # Examples
+///
+/// ```ignore
+/// let cookie = login(&client, "127.0.0.1", 5601, &ctx).await?;
+/// ```
 async fn login(
     client: &reqwest::Client,
     host: &str,
@@ -162,14 +192,7 @@ async fn login(
         .await
         .map_err(|err| err.to_string())?;
     let status = response.status();
-    let cookie = response
-        .headers()
-        .get_all(header::SET_COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .map(|value| value.split(';').next().unwrap_or(value).to_string())
-        .collect::<Vec<_>>()
-        .join("; ");
+    let cookie = parse_session_cookie(response.headers());
     if super::http_auth::classify_http_auth_status(
         status,
         super::http_auth::HttpForbiddenPolicy::AuthFailure,
@@ -180,7 +203,56 @@ async fn login(
     if !status.is_success() {
         return Err(format!("kibana login failed: {status}"));
     }
+    if cookie.is_empty() {
+        return Err(format!("auth:login {status} without session cookie"));
+    }
     Ok(cookie)
+}
+
+/// Joins non-empty `Set-Cookie` names and values with a semicolon.
+///
+/// Cleared cookies whose value is empty (for example `sid=; Max-Age=0`) are ignored.
+///
+/// # Parameters
+///
+/// - `headers`: Response headers.
+///
+/// # Returns
+///
+/// `""` when no non-empty `Set-Cookie` header is present.
+///
+/// # Errors
+///
+/// This function does not return errors.
+///
+/// # Examples
+///
+/// ```
+/// use brute::protocol::kibana::parse_session_cookie;
+/// use reqwest::header::{HeaderMap, HeaderValue, SET_COOKIE};
+///
+/// let mut headers = HeaderMap::new();
+/// headers.append(SET_COOKIE, HeaderValue::from_static("sid=abc; Path=/"));
+/// assert_eq!(parse_session_cookie(&headers), "sid=abc");
+/// ```
+pub fn parse_session_cookie(headers: &header::HeaderMap) -> String {
+    headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .filter_map(|value| {
+            let pair = value.split(';').next().unwrap_or(value).trim();
+            let (name, val) = pair.split_once('=')?;
+            let name = name.trim();
+            let val = val.trim();
+            if name.is_empty() || val.is_empty() {
+                None
+            } else {
+                Some(format!("{name}={val}"))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// Builds the Kibana status URL.
@@ -265,10 +337,7 @@ pub fn execute_path(command: &str) -> String {
 /// ```
 pub fn is_auth_error(err: &str) -> bool {
     let lower = err.to_ascii_lowercase();
-    lower.contains("auth:")
-        || lower.contains("401")
-        || lower.contains("403")
-        || lower.contains("unauthorized")
+    lower.contains("auth:") || lower.contains("unauthorized")
 }
 
 async fn probe_status(ctx: &TargetContext) -> Option<String> {
@@ -311,5 +380,26 @@ mod tests {
     fn is_auth_error_detects_401() {
         assert!(is_auth_error("auth:login 401 Unauthorized"));
         assert!(!is_auth_error("connection refused"));
+        assert!(!is_auth_error(
+            "kibana login failed: 500 Internal Server Error"
+        ));
+    }
+
+    #[test]
+    fn cookie_header_is_empty_without_session() {
+        let mut headers = header::HeaderMap::new();
+        headers.append(
+            header::SET_COOKIE,
+            header::HeaderValue::from_static("sid=abc; Path=/"),
+        );
+        let without_session = header::HeaderMap::new();
+        let mut cleared = header::HeaderMap::new();
+        cleared.append(
+            header::SET_COOKIE,
+            header::HeaderValue::from_static("sid=; Path=/; Max-Age=0"),
+        );
+        assert_eq!(parse_session_cookie(&headers), "sid=abc");
+        assert_eq!(parse_session_cookie(&without_session), "");
+        assert_eq!(parse_session_cookie(&cleared), "");
     }
 }

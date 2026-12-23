@@ -77,15 +77,15 @@
 
 - `ssh`: 基于纯 Rust SSH 客户端 `russh`
 - `ftp`: 基于 `suppaftp`
-- `mysql`: 基于 `mysql`；默认开启机会式 TLS（接受自签名证书、跳过域名校验），使 MySQL 8 默认的 `caching_sha2_password` 完整认证走加密通道，避免依赖服务器 RSA 公钥交换
-- `postgresql`: 基于 `tokio-postgres`；支持 `--sslmode {disable,require,verify-full}`（默认 `require`，即 TLS 但不校验证书；`verify-full` 用内置 Mozilla CA 根校验证书链与主机名）
-- `redis`: 基于 `redis`
+- `mysql`: 基于 `mysql`；默认开启机会式 TLS（接受自签名证书、跳过域名校验），使 MySQL 8 默认的 `caching_sha2_password` 完整认证走加密通道，避免依赖服务器 RSA 公钥交换。错误按 MySQL code 分类：1045/1044/1698 为认证失败，1129/3118 为主机封禁或账号锁定（记 lockout，不重试），1130 为主机被拒（不重试），其余（如 1040 连接数耗尽）为传输错误
+- `postgresql`: 基于 `tokio-postgres`；支持 `--sslmode {disable,require,verify-full}`（默认 `require`，即 TLS 但不校验证书；`verify-full` 用内置 Mozilla CA 根校验证书链与主机名）。连接先尝试 `postgres` 库，`3D000` 时复用 `--proxy` 通道改试 `template1`；任意库返回 `42501`（缺少 `CONNECT` 权限，仅在认证通过后触发）视为认证成功；`28*` SQLSTATE 为认证失败，其余为传输错误
+- `redis`: 基于 `redis`。仅 `WRONGPASS`/`NOAUTH` 或消息含 `wrongpass`/`noauth`/`invalid password`/`invalid username-password`/`authentication required`/`no password is set`/`without any password configured`（大小写不敏感）为认证失败，`LOADING`/`READONLY`/`MOVED` 等为传输错误
 - `oracle`: 基于纯 Rust 的 `oracle-rs`，使用互斥且必选的 `--service-name` 或 `--sid`；两者均支持多值与字典文件，并与 `-u`/`-p` 做 `identifier × user × password` 笛卡尔展开；支持 Oracle Database 11g R2 (11.2)+，无需 Oracle Client 或动态链接库；依赖 cyhfvg/oracle-rs 的 11g 兼容与 18c 完成报文修复；`-x` 查询受 `--timeout-ms` 约束，执行前移除 SQL 尾部空白与客户端分号
 - `tomcat`: 基于 `reqwest` + Basic Auth
 - `smb`: 基于纯 Rust 的 `smb2`（SMB2/3 + NTLM），默认端口 `445`；不提供 `-x`/`--execute`；可选 `--shares` 在认证成功后枚举 share 名称与 Access（tree-connect 为 READ，磁盘 share 可额外探测 WRITE）；share 枚举失败不回退为认证失败；目标探测在服务可达时输出简要就绪信息
 - `rdp`: 基于纯 Rust 协议栈 `rdp-rs`（NLA/CredSSP + NTLM），默认端口 `3389`；仅登录/爆破，不提供 `-x`/`--execute`；用户名支持 `DOMAIN\\user` / `user@domain`。依赖选择说明：IronRDP 0.8+ 与现有 `smb2` 在 `aes-gcm` 版本上冲突且禁止 vendor patch，故采用 `rdp-rs`；TLS 经 `native-tls` 走 OpenSSL 时使用 `openssl` 的 `vendored` 特性静态编入，避免运行时依赖 `libssl.so`
 - `winrm`: 基于 git 依赖 [`cyhfvg/winrm-rs`](https://github.com/cyhfvg/winrm-rs)（密封 NTLM + 真 PSRP），默认端口 `5985`；支持登录/并发爆破、`-x`/`--execute` 与 `--shell-type {cmd,powershell}`（**默认 powershell**；省略时 `-x` 用 powershell）；`-x @path` 本地脚本；
-- `vnc`: 纯 Rust RFB 握手 + VNC Authentication（security type 2，DES challenge-response，密码有效 8 字节 bit-reverse 密钥），默认端口 `5900`；仅登录/爆破，不提供 `-x`/`--execute`。经典 VNC Auth 为密码-only（CLI 仍接受 `-u`，与 NetExec 一致可忽略用户名）。若对端未发送 RFB banner（常见于 linuxserver webtop / noVNC 等 HTTPS 网关），则回退为 HTTPS HTTP Basic Auth，用 `-u`/`-p` 校验凭据。无模块级全局互斥锁，并发走调度层 `--threads`。源码按职责拆分为 `protocol/vnc/{mod,auth,rfb,web,util}.rs`（单文件 ≤600 行）
+- `vnc`: 纯 Rust RFB 握手 + VNC Authentication（security type 2，DES challenge-response，密码有效 8 字节 bit-reverse 密钥），默认端口 `5900`；仅登录/爆破，不提供 `-x`/`--execute`。经典 VNC Auth 为密码-only（CLI 仍接受 `-u`，与 NetExec 一致可忽略用户名）。security type None（无认证）下空密码命中；带密码则报「服务器无需认证」并记传输错误。若对端未发送 RFB banner（常见于 linuxserver webtop / noVNC 等 HTTPS 网关），则回退为 HTTPS HTTP Basic Auth：先无凭据探测，2xx 记未授权访问，401 再带 Basic 重试；带凭据却 2xx 说明密码未验证，记失败。无模块级全局互斥锁，并发走调度层 `--threads`。源码按职责拆分为 `protocol/vnc/{mod,auth,rfb,web,util}.rs`（单文件 ≤600 行）
 - `http`: 基于 `reqwest` 的 HTTP Basic Auth 登录/爆破，默认端口 `80`；`--path` 指定请求路径（默认 `/`）；`--protocol {http,https}` 选择 URL 方案（默认 `http`）；对 `{scheme}://host:port<path>` 发起带 `Authorization: Basic` 的 GET；`https` 时默认跳过 TLS 证书校验（自签名/无效证书可连）；`2xx` 与 `403` 记为凭据命中（403 表示认证通过但资源/角色受限），`401` 为认证失败，其它状态与传输错误记为 error。无模块级全局互斥锁，并发走调度层 `--threads`。不提供 `-x`/`--execute`。表单登录、Digest、NTLM、Bearer、Cookie、严格 CA 校验等后续扩展
 - `zookeeper`: 基于 `zookeeper-client`（`tokio` + `sasl-digest-md5`），默认端口 `2181`，别名 `zk`。空用户名/空密码探测未授权 `getChildren("/")`；非空凭据走 SASL DIGEST-MD5（JAAS DigestLoginModule）。支持 `-x` zkCli 风格命令（`ls`/`get`/`stat`/`create`/`set`/`delete`/`deleteall`/`mkdir`）。目标探测发送 four-letter `srvr`。`host:port` 客户端经本机 TCP bridge 走 `--proxy`
 - `memcached`: 纯 Rust 二进制 SASL PLAIN，默认端口 `11211`，别名 `memcache`。空用户名/空密码探测未授权二进制 `STAT`；非空凭据走 SASL PLAIN。支持 `-x`（`stats`/`version`/`get`/`set`/`delete`/`flush_all`）。目标探测发送二进制 VERSION，必要时回退 ASCII `version`。TCP 流经 `--proxy` 注入（`connect_async`）
@@ -95,24 +95,24 @@
 - `snmp`: 纯 Rust SNMPv2c，默认端口 `161/udp`。密码即 community；空凭据探测 `public`。用 `sysDescr.0` GET 校验。`-x` 点分 OID 或 `sysDescr`/`sysName`/`sysUptime`。UDP，不走 TCP `--proxy`
 - `activemq`: 纯 Rust STOMP CONNECT，默认端口 `61613`，别名 `amq`。空凭据探测匿名 CONNECT；非空凭据发 `login`/`passcode`。`-x` SEND 到 `/queue/brute`。TCP 流经 `--proxy` 注入
 - `rabbitmq`: `amqprs` AMQP 0-9-1，默认端口 `5672`，别名 `amqp`。空凭据探测 `guest`/`guest`；非空凭据 SASL PLAIN。`-x` `queue.declare`。`host:port` 经 TCP bridge 走 `--proxy`
-- `rsync`: 纯 Rust rsync daemon AUTHREQD，默认端口 `873`。`--module`（默认 `files`）选择模块。空凭据仅在模块无密码时成功。MD5(password||challenge)。TCP 流经 `--proxy` 注入。无 `-x`
+- `rsync`: 纯 Rust rsync daemon AUTHREQD，默认端口 `873`。`--module`（默认 `files`）选择模块。空凭据仅在模块无密码时成功。按服务端 greeting 协商 `sha512`/`sha256`/`sha1`/`md5`（旧版默认 `md5`），计算无填充 Base64 `H(password||challenge)`。TCP 流经 `--proxy` 注入。无 `-x`
 - `mssql`: `tiberius` TDS，默认端口 `1433`，别名 `sqlserver`。SQL 认证。`-x` 执行 SQL 预览最多 10 行。`host:port` 经 TCP bridge 走 `--proxy`
 - `kafka`: 纯 Rust Kafka SASL/PLAIN，默认端口 `9092`。`SaslHandshake` + `SaslAuthenticate`。`-x` Metadata。TCP 流经 `--proxy` 注入
-- `kibana`: `reqwest` Kibana 登录，默认端口 `5601`。空凭据探测 `GET /api/status`；非空凭据 POST `/internal/security/login`。`-x` GET API。HTTP 代理走 `reqwest::Proxy`
+- `kibana`: `reqwest` Kibana 登录，默认端口 `5601`。空凭据探测 `GET /api/status`；非空凭据 POST `/internal/security/login`；登录成功须返回非空会话 cookie（`sid`），2xx 无 cookie 记认证失败；请求不跟随重定向。`-x` GET API。HTTP 代理走 `reqwest::Proxy`
 - `nfs`: 纯 Rust NFSv3 ONC RPC，默认端口 `2049`。空凭据 AUTH_NULL；非空用户名为 uid。无密码。`-x` MOUNT DUMP。TCP 流经 `--proxy` 注入
 - `telnet`: 纯 Rust IAC 协商 + `login:`/`Password:` 提示，默认端口 `23`。空凭据探测未授权 shell；非空凭据应答登录提示。支持 `-x` 远程 shell 命令。TCP 流经 `--proxy` 注入
 - `ldap`: `ldap3` simple bind，默认端口 `389`。`-u` 为 bind DN；空凭据匿名 bind 并读 Root DSE。`-x` whoami/rootdse/filter。`host:port` 经 TCP bridge 走 `--proxy`
-- `grafana`: `reqwest` Grafana 登录，默认端口 `3000`。空凭据探测 `GET /api/org`；非空凭据 POST `/login`。`-x` GET API。HTTP 代理走 `reqwest::Proxy`
+- `grafana`: `reqwest` Grafana 登录，默认端口 `3000`。空凭据探测 `GET /api/org`；非空凭据 POST `/login`；登录成功须返回非空会话 cookie（`grafana_session`），2xx 无有效 cookie 记认证失败；请求不跟随重定向。`-x` GET API。HTTP 代理走 `reqwest::Proxy`
 - `prometheus`: `reqwest` HTTP Basic，默认端口 `9090`，别名 `prom`。空凭据探测 `GET /api/v1/status/buildinfo`；非空凭据走 Basic Auth。`-x` query/targets/metrics。HTTP 代理走 `reqwest::Proxy`
 - `jenkins`: `reqwest` HTTP Basic，默认端口 `8080`。空凭据探测 `GET /api/json`；非空凭据走 Basic Auth。401/403 为认证失败。`-x` whoami/queue。HTTP 代理走 `reqwest::Proxy`
 - `couchdb`: `reqwest` HTTP Basic，默认端口 `5984`，别名 `couch`。空凭据探测 `GET /`；非空凭据走 Basic Auth。`-x` `_all_dbs`/`_up`。HTTP 代理走 `reqwest::Proxy`
 - `clickhouse`: `reqwest` HTTP，默认端口 `8123`，别名 `ch`。空凭据探测无认证 `SELECT 1`；非空凭据走 Basic Auth。`-x` SQL。HTTP 代理走 `reqwest::Proxy`
 - `neo4j`: `reqwest` HTTP Cypher，默认端口 `7474`。空凭据探测无认证 `RETURN 1`；非空凭据走 Basic Auth。`-x` Cypher。HTTP 代理走 `reqwest::Proxy`
-- `etcd`: `reqwest` etcd v3 HTTP，默认端口 `2379`。空凭据探测 `/v3/kv/range`；非空凭据 POST `/v3/auth/authenticate`。`-x` version/range。HTTP 代理走 `reqwest::Proxy`
+- `etcd`: `reqwest` etcd v3 HTTP，默认端口 `2379`。空凭据探测 `/v3/kv/range`（401/403 均记未授权关闭）；非空凭据 POST `/v3/auth/authenticate`；2xx 非 JSON 或缺 token 记传输错误，401 为认证失败；携带已认证 token 时无 range 权限（403 + permission denied）记成功。`-x` version/range。HTTP 代理走 `reqwest::Proxy`
 - `influxdb`: `reqwest` InfluxDB 1.x HTTP Basic，默认端口 `8086`，别名 `influx`。空凭据探测 `SHOW DATABASES`；非空凭据走 Basic Auth。`-x` InfluxQL。HTTP 代理走 `reqwest::Proxy`
 - `solr`: `reqwest` Solr HTTP，默认端口 `8983`。空凭据探测 `/solr/admin/info/system`；非空凭据走 Basic Auth。`-x` cores/system。HTTP 代理走 `reqwest::Proxy`
-- `minio`: `reqwest` MinIO console HTTP，默认端口 `9001`。POST `/api/v1/login`；空凭据在关闭匿名时失败。`-x` buckets/info。HTTP 代理走 `reqwest::Proxy`
-- `nacos`: `reqwest` Nacos HTTP，默认端口 `8848`。空凭据探测配置列表；非空凭据 POST `/nacos/v1/auth/login`。`-x` namespaces/configs。HTTP 代理走 `reqwest::Proxy`
+- `minio`: `reqwest` MinIO console HTTP，默认端口 `9001`。空凭据先探测 `GET /api/v1/buckets`（401/403、重定向或 SPA HTML 回退均记匿名访问关闭，仅 2xx 且返回 buckets JSON 记未授权命中）；带凭据 POST `/api/v1/login`，2xx/204 且返回非空 `token=` 会话 cookie 才记命中。`-x` buckets/info。HTTP 代理走 `reqwest::Proxy`
+- `nacos`: `reqwest` Nacos HTTP，默认端口 `8848`。空凭据探测配置列表；非空凭据 POST `/nacos/v1/auth/login`；缺 `accessToken` 记传输错误而非认证失败。`-x` namespaces/configs。HTTP 代理走 `reqwest::Proxy`
 - `nexus`: `reqwest` Nexus REST，默认端口 `8081`。登录 GET `/service/rest/v1/security/users`（Basic Auth）；空凭据在关闭匿名时失败。`-x` repos/status。HTTP 代理走 `reqwest::Proxy`
 - `jboss`: `reqwest` WildFly HTTP management Digest，默认端口 `9990`，别名 `wildfly`。空凭据探测 `GET /management`；非空凭据走 Digest。`-x` version/state。HTTP 代理走 `reqwest::Proxy`
 - `druid`: `reqwest` Druid SQL HTTP，默认端口 `8888`。空凭据 POST `/druid/v2/sql`；非空凭据走 Basic Auth。`-x` status/sql。HTTP 代理走 `reqwest::Proxy`
@@ -121,8 +121,8 @@
 - `kubelet`: `reqwest` kubelet HTTPS，默认端口 `10250`。空凭据探测 `GET /runningpods/`；非空密码走 Bearer token（`-p`）。401 失败，403/2xx 命中。`-x` pods/healthz。HTTP 代理走 `reqwest::Proxy`
 - `gitlab`: `reqwest` GitLab HTTP，默认端口 `80`。空凭据探测 `/api/v4/user`；非空凭据 POST `/oauth/token` password grant。`-x` user/projects。HTTP 代理走 `reqwest::Proxy`
 - `harbor`: `reqwest` Harbor HTTP，默认端口 `80`。空凭据探测 `/api/v2.0/users`；非空凭据走 Basic Auth。`-x` projects/users。HTTP 代理走 `reqwest::Proxy`
-- `weblogic`: `reqwest` WebLogic 控制台表单登录，默认端口 `7001`，别名 `wls`。POST `/console/j_security_check`；302 落到 `LoginForm.jsp` 视为失败。`-x` 带会话 cookie 访问 `console.portal`。HTTP 代理走 `reqwest::Proxy`
-- `websphere`: `reqwest` WebSphere 控制台表单登录（HTTPS），默认端口 `9043`，别名 `was`。POST `/ibm/console/j_security_check`；302 落到 `logon.jsp` 视为失败。`-x` 带会话 cookie 访问控制台。HTTP 代理走 `reqwest::Proxy`
+- `weblogic`: `reqwest` WebLogic 控制台表单登录，默认端口 `7001`，别名 `wls`。POST `/console/j_security_check`；成功须为 301/302/303/307/308 跳往非空且非登录页（Location 不含 `loginform`/`j_security_check`）并签发非空会话 cookie；2xx 视为登录页重渲染即认证失败，无会话 cookie 的重定向记传输错误，401/403 记认证失败。`-x` 带会话 cookie 访问 `console.portal`。HTTP 代理走 `reqwest::Proxy`
+- `websphere`: `reqwest` WebSphere 控制台表单登录（HTTPS），默认端口 `9043`，别名 `was`。POST `/ibm/console/j_security_check`；成功须为 301/302/303/307/308 跳往非空且非登录页（Location 不含 `logon`/`logon.jsp`/`logonerror.jsp`/`j_security_check`）并签发非空会话 cookie；2xx 视为失败，无会话 cookie 的重定向记传输错误。`-x` 带会话 cookie 访问控制台。HTTP 代理走 `reqwest::Proxy`
 
 ### 命令执行
 

@@ -98,31 +98,57 @@ async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, WeblogicAt
         .and_then(|value| value.to_str().ok())
         .unwrap_or("")
         .to_string();
-    let cookie = session_cookie(&response);
+    let cookie = session_cookie(response.headers());
     classify_login(status, &location)?;
+    if cookie.is_empty() {
+        return Err(WeblogicAttemptError::Transport(format!(
+            "login redirect {status} missing session cookie"
+        )));
+    }
     match ctx.execute.as_deref() {
         Some(command) => execute_command(&client, ctx, command, &cookie).await,
         None => Ok(AttemptSuccess::new("WebLogic access!")),
     }
 }
 
+/// Classifies a WebLogic `j_security_check` HTTP status and `Location` header.
+///
+/// # Parameters
+///
+/// - `status`: HTTP response status from `/console/j_security_check`.
+/// - `location`: `Location` header value, or `""` when absent.
+///
+/// # Returns
+///
+/// `Ok(())` when the response redirects to an authenticated console page.
+///
+/// # Errors
+///
+/// Returns [`WeblogicAttemptError::Auth`] on login-form bounces, `2xx` re-renders, or `401`/`403`,
+/// and [`WeblogicAttemptError::Transport`] for other statuses or empty redirect targets.
+///
+/// # Examples
+///
+/// ```ignore
+/// classify_login(StatusCode::FOUND, "/console/console.portal")?;
+/// ```
 fn classify_login(status: StatusCode, location: &str) -> Result<(), WeblogicAttemptError> {
-    let lower = location.to_ascii_lowercase();
-    let bounced = lower.contains("loginform") || lower.contains("j_security_check");
-    if bounced {
-        return Err(WeblogicAttemptError::Auth(
-            "invalid username or password".to_string(),
-        ));
-    }
-    if status.is_success() || status.is_redirection() {
-        return Ok(());
-    }
-    super::http_auth::require_http_auth(
+    match super::http_auth::classify_http_login_redirect(
         status,
-        super::http_auth::HttpForbiddenPolicy::AuthFailure,
-        || WeblogicAttemptError::Auth("invalid username or password".to_string()),
-        |status| WeblogicAttemptError::Transport(format!("unexpected HTTP status: {status}")),
-    )
+        location,
+        &["loginform", "j_security_check"],
+    ) {
+        super::http_auth::HttpLoginRedirect::Authenticated => Ok(()),
+        super::http_auth::HttpLoginRedirect::Rejected => Err(WeblogicAttemptError::Auth(
+            "invalid username or password".to_string(),
+        )),
+        super::http_auth::HttpLoginRedirect::Unexpected => super::http_auth::require_http_auth(
+            status,
+            super::http_auth::HttpForbiddenPolicy::AuthFailure,
+            || WeblogicAttemptError::Auth("invalid username or password".to_string()),
+            |status| WeblogicAttemptError::Transport(format!("unexpected HTTP status: {status}")),
+        ),
+    }
 }
 
 async fn execute_command(
@@ -191,14 +217,41 @@ pub fn execute_path(command: &str) -> String {
     }
 }
 
-fn session_cookie(response: &reqwest::Response) -> String {
-    response
-        .headers()
+/// Extracts non-empty `name=value` session cookies from response headers.
+///
+/// # Parameters
+///
+/// - `headers`: HTTP response headers.
+///
+/// # Returns
+///
+/// Semicolon-joined cookie string, or `""` when no non-empty cookie value was set.
+///
+/// # Errors
+///
+/// This function does not return errors.
+///
+/// # Examples
+///
+/// ```ignore
+/// let cookie = session_cookie(response.headers());
+/// ```
+fn session_cookie(headers: &reqwest::header::HeaderMap) -> String {
+    headers
         .get_all(reqwest::header::SET_COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
-        .map(|value| value.split(';').next().unwrap_or(value).trim())
-        .filter(|value| !value.is_empty())
+        .filter_map(|value| {
+            let pair = value.split(';').next().unwrap_or(value).trim();
+            let (name, val) = pair.split_once('=')?;
+            let name = name.trim();
+            let val = val.trim();
+            if name.is_empty() || val.is_empty() {
+                None
+            } else {
+                Some(format!("{name}={val}"))
+            }
+        })
         .collect::<Vec<_>>()
         .join("; ")
 }
@@ -240,5 +293,17 @@ mod tests {
     fn classify_login_rejects_bounce_to_login_form() {
         assert!(classify_login(StatusCode::FOUND, "/console/login/LoginForm.jsp").is_err());
         assert!(classify_login(StatusCode::FOUND, "/console/console.portal").is_ok());
+        assert!(classify_login(StatusCode::FOUND, "").is_err());
+        assert!(classify_login(StatusCode::OK, "").is_err());
+        assert!(classify_login(StatusCode::UNAUTHORIZED, "").is_err());
+        assert!(classify_login(StatusCode::FORBIDDEN, "").is_err());
+        assert!(classify_login(StatusCode::BAD_REQUEST, "").is_err());
+
+        let mut cleared = reqwest::header::HeaderMap::new();
+        cleared.append(
+            reqwest::header::SET_COOKIE,
+            reqwest::header::HeaderValue::from_static("ADMINCONSOLESESSION=; Max-Age=0"),
+        );
+        assert_eq!(session_cookie(&cleared), "");
     }
 }

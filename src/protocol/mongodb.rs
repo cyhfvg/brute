@@ -138,7 +138,7 @@ async fn connect_client(
     with_credentials: bool,
 ) -> Result<(Client, Option<crate::proxy::ProxyTcpBridge>), MongoAttemptError> {
     let host = ctx.target_host.as_str();
-    let port = ctx.target.port.unwrap_or(ctx.protocol.default_port());
+    let port = ctx.port();
     let timeout = ctx.timeout();
     let endpoint = crate::proxy::resolve_tcp_endpoint(ctx.target.proxy.as_ref(), host, port)
         .await

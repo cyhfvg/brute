@@ -26,14 +26,16 @@ impl BruteModule for FtpModule {
     }
 
     async fn attempt(&self, ctx: &AttemptContext) -> AttemptOutcome {
-        let username = ctx
-            .credential
-            .username
-            .clone()
-            .unwrap_or_else(|| "anonymous".to_string());
         let password = ctx.credential.password.clone().unwrap_or_default();
+        let username =
+            match resolve_ftp_login_username(ctx.credential.username.as_deref(), &password) {
+                Ok(username) => username,
+                Err(reason) => {
+                    return AttemptOutcome::failure(format!("ftp auth failed: {reason}"));
+                }
+            };
         let host = ctx.target_host.clone();
-        let port = ctx.target.port.unwrap_or(ctx.protocol.default_port());
+        let port = ctx.port();
         let proxy = ctx.target.proxy.clone();
         let command = ctx.execute.clone();
 
@@ -78,6 +80,43 @@ impl BruteModule for FtpModule {
             future,
         )
         .await
+    }
+}
+
+/// Resolves the FTP `USER` argument from an optional credential username and password.
+///
+/// Empty username plus empty password probes anonymous FTP (`"anonymous"`). Empty username
+/// paired with a non-empty password cannot be sent as a valid FTP `USER` command and is
+/// rejected without touching the network.
+///
+/// # Parameters
+///
+/// - `username`: Optional credential username (`None` or `Some("")` when omitted/blank).
+/// - `password`: Credential password string (`""` when omitted/blank).
+///
+/// # Returns
+///
+/// Resolved FTP username (`"anonymous"` when both fields are empty, otherwise the username).
+///
+/// # Errors
+///
+/// Returns a static rejection reason when `username` is empty and `password` is non-empty.
+///
+/// # Examples
+///
+/// ```ignore
+/// assert_eq!(resolve_ftp_login_username(None, ""), Ok("anonymous".to_string()));
+/// assert_eq!(resolve_ftp_login_username(Some(""), ""), Ok("anonymous".to_string()));
+/// assert!(resolve_ftp_login_username(Some(""), "secret").is_err());
+/// ```
+fn resolve_ftp_login_username(
+    username: Option<&str>,
+    password: &str,
+) -> Result<String, &'static str> {
+    match username.filter(|value| !value.is_empty()) {
+        Some(user) => Ok(user.to_string()),
+        None if password.is_empty() => Ok("anonymous".to_string()),
+        None => Err("credential line has empty username"),
     }
 }
 
@@ -164,4 +203,27 @@ fn format_lines(lines: &[String], line_count: usize) -> String {
             .collect::<Vec<_>>()
             .join("\n")
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_ftp_login_username;
+
+    #[test]
+    fn resolves_anonymous_and_rejects_empty_user_with_password() {
+        assert_eq!(
+            resolve_ftp_login_username(None, ""),
+            Ok("anonymous".to_string())
+        );
+        assert_eq!(
+            resolve_ftp_login_username(Some(""), ""),
+            Ok("anonymous".to_string())
+        );
+        assert!(resolve_ftp_login_username(None, "secret").is_err());
+        assert!(resolve_ftp_login_username(Some(""), "secret").is_err());
+        assert_eq!(
+            resolve_ftp_login_username(Some("ftpuser"), "secret"),
+            Ok("ftpuser".to_string())
+        );
+    }
 }

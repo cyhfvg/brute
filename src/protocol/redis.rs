@@ -29,7 +29,7 @@ impl BruteModule for RedisModule {
         let password = ctx.credential.password.clone().unwrap_or_default();
         let command = ctx.execute.clone();
         let host = ctx.target_host.clone();
-        let port = ctx.target.port.unwrap_or(ctx.protocol.default_port());
+        let port = ctx.port();
 
         let endpoint = match crate::proxy::resolve_tcp_endpoint(
             ctx.target.proxy.as_ref(),
@@ -145,10 +145,55 @@ fn classify_redis_error(err: redis::RedisError) -> RedisAttemptError {
         || err.is_connection_refusal()
         || err.is_timeout()
     {
-        RedisAttemptError::Transport(err.to_string())
-    } else {
-        RedisAttemptError::Auth(err.to_string())
+        return RedisAttemptError::Transport(err.to_string());
     }
+    let detail = err.detail().unwrap_or_default().to_ascii_lowercase();
+    if is_redis_auth_message(err.code(), &detail)
+        || is_redis_auth_message(None, &err.to_string().to_ascii_lowercase())
+    {
+        RedisAttemptError::Auth(err.to_string())
+    } else {
+        RedisAttemptError::Transport(err.to_string())
+    }
+}
+
+/// Whether a Redis error is an authentication rejection.
+///
+/// # Parameters
+///
+/// - `code`: Redis error code, if any.
+/// - `message`: Error detail or message text. Compared case-insensitively.
+///
+/// # Returns
+///
+/// `true` for `WRONGPASS`, `NOAUTH`, or an authentication hint in the message.
+///
+/// # Errors
+///
+/// This function does not return errors.
+///
+/// # Examples
+///
+/// ```
+/// use brute::protocol::redis::is_redis_auth_message;
+///
+/// assert!(is_redis_auth_message(Some("WRONGPASS"), "WRONGPASS"));
+/// assert!(is_redis_auth_message(None, "Client sent AUTH, but no password is set"));
+/// assert!(!is_redis_auth_message(Some("LOADING"), "LOADING Redis is loading the dataset"));
+/// ```
+pub fn is_redis_auth_message(code: Option<&str>, message: &str) -> bool {
+    if code.is_some_and(|c| c.eq_ignore_ascii_case("WRONGPASS") || c.eq_ignore_ascii_case("NOAUTH"))
+    {
+        return true;
+    }
+    let message = message.to_ascii_lowercase();
+    message.contains("wrongpass")
+        || message.contains("noauth")
+        || message.contains("invalid password")
+        || message.contains("invalid username-password")
+        || message.contains("authentication required")
+        || message.contains("no password is set")
+        || message.contains("without any password configured")
 }
 
 /// Executes a Redis command parsed from a shell-like whitespace string.
@@ -348,5 +393,33 @@ mod tests {
             build_redis_url("ops:1", "a@b", "127.0.0.1:6379"),
             "redis://ops%3A1:a%40b@127.0.0.1:6379/"
         );
+    }
+
+    #[test]
+    fn redis_auth_message_matches_redis5_and_redis6_acl_errors() {
+        assert!(is_redis_auth_message(
+            Some("WRONGPASS"),
+            "invalid username-password pair or user is disabled."
+        ));
+        assert!(is_redis_auth_message(
+            Some("NOAUTH"),
+            "Authentication required."
+        ));
+        assert!(is_redis_auth_message(
+            Some("ERR"),
+            "Client sent AUTH, but no password is set"
+        ));
+        assert!(is_redis_auth_message(
+            Some("ERR"),
+            "AUTH <password> called without any password configured for the default user."
+        ));
+        assert!(!is_redis_auth_message(
+            Some("LOADING"),
+            "Redis is loading the dataset in memory"
+        ));
+        assert!(!is_redis_auth_message(
+            Some("READONLY"),
+            "You can't write against a read only replica."
+        ));
     }
 }

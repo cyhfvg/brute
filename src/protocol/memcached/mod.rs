@@ -104,7 +104,7 @@ impl BruteModule for MemcachedModule {
 /// ```
 async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, MemcachedAttemptError> {
     let host = ctx.target_host.as_str();
-    let port = ctx.target.port.unwrap_or(ctx.protocol.default_port());
+    let port = ctx.port();
     let unauthenticated = is_unauthenticated(ctx);
     let mut stream = connect_stream(host, port, ctx.target.proxy.as_ref()).await?;
 
@@ -230,8 +230,8 @@ async fn binary_unauthorized_probe(stream: &mut TcpStream) -> Result<(), Memcach
 ///
 /// # Errors
 ///
-/// Returns [`MemcachedAttemptError::Auth`] on `AUTH_ERROR` / unknown-command and
-/// [`MemcachedAttemptError::Transport`] on I/O failure.
+/// Returns [`MemcachedAttemptError::Auth`] on `AUTH_ERROR` and
+/// [`MemcachedAttemptError::Transport`] on unsupported SASL (`UNKNOWN_COMMAND`) or I/O failure.
 ///
 /// # Examples
 ///
@@ -257,7 +257,7 @@ async fn sasl_plain_auth(
         STATUS_AUTH_ERROR => Err(MemcachedAttemptError::Auth(
             "invalid username or password".to_string(),
         )),
-        STATUS_UNKNOWN_COMMAND => Err(MemcachedAttemptError::Auth(
+        STATUS_UNKNOWN_COMMAND => Err(MemcachedAttemptError::Transport(
             "server does not support SASL".to_string(),
         )),
         other => Err(MemcachedAttemptError::Auth(format!(

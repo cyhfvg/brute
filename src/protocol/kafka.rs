@@ -80,12 +80,8 @@ impl BruteModule for KafkaModule {
 async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, String> {
     let user = ctx.credential.username.as_deref().unwrap_or("");
     let pass = ctx.credential.password.as_deref().unwrap_or("");
-    let mut stream = connect_stream(
-        &ctx.target_host,
-        ctx.target.port.unwrap_or(ctx.protocol.default_port()),
-        ctx.target.proxy.as_ref(),
-    )
-    .await?;
+    let mut stream =
+        connect_stream(&ctx.target_host, ctx.port(), ctx.target.proxy.as_ref()).await?;
     let handshake = kafka_request(API_SASL_HANDSHAKE, 1, 1, &encode_string("PLAIN"));
     write_frame(&mut stream, &handshake).await?;
     let reply = read_frame(&mut stream).await?;

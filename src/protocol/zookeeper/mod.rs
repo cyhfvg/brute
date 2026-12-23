@@ -96,7 +96,7 @@ impl BruteModule for ZookeeperModule {
 /// ```
 async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, ZkAttemptError> {
     let host = ctx.target_host.clone();
-    let port = ctx.target.port.unwrap_or(ctx.protocol.default_port());
+    let port = ctx.port();
     let timeout = ctx.timeout();
     let unauthenticated = is_unauthenticated(ctx);
     let sasl = if unauthenticated {

@@ -24,12 +24,8 @@ impl BruteModule for TomcatManagerModule {
         let username = ctx.credential.username.clone().unwrap_or_default();
         let password = ctx.credential.password.clone().unwrap_or_default();
         let path = super::http::normalize_path(ctx.path.as_deref().unwrap_or("/manager/html"));
-        let url = super::http::build_http_basic_url(
-            ctx.url_scheme,
-            &ctx.target_host,
-            ctx.target.port.unwrap_or(ctx.protocol.default_port()),
-            &path,
-        );
+        let url =
+            super::http::build_http_basic_url(ctx.url_scheme, &ctx.target_host, ctx.port(), &path);
         let client = match super::http::build_http_basic_client(
             ctx.timeout(),
             ctx.url_scheme,

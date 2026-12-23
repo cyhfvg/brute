@@ -96,12 +96,8 @@ impl BruteModule for TelnetModule {
 /// ```
 async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, String> {
     let unauthenticated = is_unauthenticated(ctx);
-    let mut session = TelnetSession::connect(
-        &ctx.target_host,
-        ctx.target.port.unwrap_or(ctx.protocol.default_port()),
-        ctx.target.proxy.as_ref(),
-    )
-    .await?;
+    let mut session =
+        TelnetSession::connect(&ctx.target_host, ctx.port(), ctx.target.proxy.as_ref()).await?;
     session
         .reach_shell(
             ctx.credential.username.as_deref().unwrap_or(""),
@@ -159,6 +155,9 @@ impl TelnetSession {
             if is_shell_prompt(&self.text) && (pass_sent || unauthenticated) {
                 return Ok(());
             }
+            if pass_sent && (is_login_prompt(&self.text) || is_password_prompt(&self.text)) {
+                return Err("auth:invalid username or password".to_string());
+            }
             if unauthenticated {
                 if is_login_prompt(&self.text) || is_password_prompt(&self.text) {
                     return Err("auth:login required".to_string());
@@ -183,7 +182,7 @@ impl TelnetSession {
         if unauthenticated {
             return Err("auth:login required".to_string());
         }
-        Err("auth:no shell prompt".to_string())
+        Err("no shell prompt".to_string())
     }
 
     async fn run_command(&mut self, command: &str) -> Result<String, String> {

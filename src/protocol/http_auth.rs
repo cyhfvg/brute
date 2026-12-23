@@ -135,6 +135,87 @@ pub fn require_http_auth<E>(
     }
 }
 
+/// Outcome of a form-login POST.
+///
+/// A 2xx body is the login form rendered in place, not a validated session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HttpLoginRedirect {
+    /// 301, 302, 303, 307, or 308 whose Location does not contain a failure marker.
+    Authenticated,
+    /// Location bounced to the login form, or the status is 2xx.
+    Rejected,
+    /// Status is neither 2xx nor an accepted redirect. Includes 300, 304, and 305.
+    Unexpected,
+}
+
+/// Classifies a form-login response by status and Location.
+///
+/// # Parameters
+///
+/// - `status`: HTTP status of the login POST.
+/// - `location`: `Location` header value, or empty when the header is absent.
+/// - `failure_markers`: Substrings matched against the lowercased Location.
+///
+/// # Returns
+///
+/// [`HttpLoginRedirect::Rejected`] when `location` contains a marker (case-insensitively) or `status` is 2xx.
+/// [`HttpLoginRedirect::Authenticated`] for 301, 302, 303, 307, and 308 with a non-empty `location` and no marker.
+/// [`HttpLoginRedirect::Unexpected`] for every other status (including 300, 304, 305) or a redirect missing `Location`.
+///
+/// # Errors
+///
+/// This function does not return errors.
+///
+/// # Examples
+///
+/// ```
+/// use brute::protocol::http_auth::{HttpLoginRedirect, classify_http_login_redirect};
+/// use reqwest::StatusCode;
+///
+/// assert_eq!(
+///     classify_http_login_redirect(
+///         StatusCode::FOUND,
+///         "/console/console.portal",
+///         &["loginform"]
+///     ),
+///     HttpLoginRedirect::Authenticated
+/// );
+/// assert_eq!(
+///     classify_http_login_redirect(StatusCode::OK, "", &["loginform"]),
+///     HttpLoginRedirect::Rejected
+/// );
+/// ```
+pub fn classify_http_login_redirect(
+    status: StatusCode,
+    location: &str,
+    failure_markers: &[&str],
+) -> HttpLoginRedirect {
+    let lower = location.to_ascii_lowercase();
+    if failure_markers
+        .iter()
+        .any(|marker| lower.contains(&marker.to_ascii_lowercase()))
+    {
+        return HttpLoginRedirect::Rejected;
+    }
+    if matches!(
+        status,
+        StatusCode::MOVED_PERMANENTLY
+            | StatusCode::FOUND
+            | StatusCode::SEE_OTHER
+            | StatusCode::TEMPORARY_REDIRECT
+            | StatusCode::PERMANENT_REDIRECT
+    ) {
+        if location.trim().is_empty() {
+            return HttpLoginRedirect::Unexpected;
+        }
+        return HttpLoginRedirect::Authenticated;
+    }
+    if status.is_success() {
+        return HttpLoginRedirect::Rejected;
+    }
+    HttpLoginRedirect::Unexpected
+}
+
 #[cfg(test)]
 mod tests {
     use super::{HttpAuthDecision, HttpForbiddenPolicy, classify_http_auth_status};
@@ -192,5 +273,39 @@ mod tests {
                 "{status} / {policy:?}"
             );
         }
+    }
+
+    #[test]
+    fn form_login_redirect_rejects_rendered_page() {
+        use super::{HttpLoginRedirect, classify_http_login_redirect};
+
+        assert_eq!(
+            classify_http_login_redirect(
+                StatusCode::FOUND,
+                "/console/console.portal",
+                &["loginform"]
+            ),
+            HttpLoginRedirect::Authenticated
+        );
+        assert_eq!(
+            classify_http_login_redirect(
+                StatusCode::FOUND,
+                "/console/login/LoginForm.jsp",
+                &["LoginForm"]
+            ),
+            HttpLoginRedirect::Rejected
+        );
+        assert_eq!(
+            classify_http_login_redirect(StatusCode::FOUND, "", &["loginform"]),
+            HttpLoginRedirect::Unexpected
+        );
+        assert_eq!(
+            classify_http_login_redirect(StatusCode::OK, "", &["loginform"]),
+            HttpLoginRedirect::Rejected
+        );
+        assert_eq!(
+            classify_http_login_redirect(StatusCode::BAD_REQUEST, "", &["loginform"]),
+            HttpLoginRedirect::Unexpected
+        );
     }
 }

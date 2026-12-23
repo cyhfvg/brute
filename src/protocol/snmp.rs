@@ -68,18 +68,37 @@ impl BruteModule for SnmpModule {
     async fn attempt(&self, ctx: &AttemptContext) -> AttemptOutcome {
         match tokio::time::timeout(ctx.timeout(), attempt_once(ctx)).await {
             Ok(Ok(success)) => AttemptOutcome::Success(success),
-            Ok(Err(err)) => AttemptOutcome::failure(format!("snmp auth failed: {err}")),
-            Err(_) => AttemptOutcome::failure("snmp auth failed: no response".to_string()),
+            Ok(Err(SnmpAttemptError::Auth(err))) => {
+                AttemptOutcome::failure(format!("snmp auth failed: {err}"))
+            }
+            Ok(Err(SnmpAttemptError::Transport(err))) => {
+                AttemptOutcome::error(format!("snmp transport failed: {err}"))
+            }
+            Err(_) => AttemptOutcome::error("snmp no response".to_string()),
         }
     }
 }
 
+/// Internal classification separating UDP/DNS transport errors from SNMP PDU rejections.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SnmpAttemptError {
+    /// SNMPv2c GetResponse carried an error-status or malformed BER payload.
+    Auth(String),
+    /// Local UDP socket, DNS resolution, or datagram I/O failure.
+    Transport(String),
+}
+
 /// Runs one SNMPv2c GET against `sysDescr.0`, then optional `-x` OID GET.
-async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, String> {
+///
+/// Post-authentication `-x` OID parse or GET failures preserve the verified community hit
+/// via [`AttemptSuccess::with_command_error`].
+async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, SnmpAttemptError> {
     let community = community_from_credential(ctx);
-    let port = ctx.target.port.unwrap_or(ctx.protocol.default_port());
-    let socket = bind_udp().await?;
-    let addr = resolve_udp(&ctx.target_host, port).await?;
+    let port = ctx.port();
+    let socket = bind_udp().await.map_err(SnmpAttemptError::Transport)?;
+    let addr = resolve_udp(&ctx.target_host, port)
+        .await
+        .map_err(SnmpAttemptError::Transport)?;
     let descr = snmp_get(&socket, addr, &community, &SYS_DESCR, SYS_DESCR_INDEX).await?;
     let unauthenticated = community == "public"
         && ctx.credential.username.as_deref().unwrap_or("").is_empty()
@@ -90,11 +109,21 @@ async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, String> {
         "SNMP access!"
     };
     match ctx.execute.as_deref() {
-        Some(command) => {
-            let (oid, suffix) = parse_oid(command)?;
-            let value = snmp_get(&socket, addr, &community, &oid, suffix).await?;
-            Ok(AttemptSuccess::with_command(message, value))
-        }
+        Some(command) => match parse_oid(command) {
+            Ok((oid, suffix)) => match snmp_get(&socket, addr, &community, &oid, suffix).await {
+                Ok(value) => Ok(AttemptSuccess::with_command(message, value)),
+                Err(SnmpAttemptError::Auth(err) | SnmpAttemptError::Transport(err)) => {
+                    Ok(AttemptSuccess::with_command_error(
+                        message,
+                        format!("snmp command execution failed: {err}"),
+                    ))
+                }
+            },
+            Err(err) => Ok(AttemptSuccess::with_command_error(
+                message,
+                format!("snmp command execution failed: {err}"),
+            )),
+        },
         None => Ok(AttemptSuccess::with_command(message, descr)),
     }
 }
@@ -152,19 +181,19 @@ async fn snmp_get(
     community: &str,
     oid: &[u32],
     suffix: u32,
-) -> Result<String, String> {
+) -> Result<String, SnmpAttemptError> {
     let request_id = 1i32;
     let packet = encode_get_request(community, request_id, oid, suffix);
     socket
         .send_to(&packet, addr)
         .await
-        .map_err(|err| err.to_string())?;
+        .map_err(|err| SnmpAttemptError::Transport(err.to_string()))?;
     let mut buf = [0u8; 2048];
     let (n, _) = socket
         .recv_from(&mut buf)
         .await
-        .map_err(|err| err.to_string())?;
-    decode_get_response(&buf[..n])
+        .map_err(|err| SnmpAttemptError::Transport(err.to_string()))?;
+    decode_get_response(&buf[..n]).map_err(SnmpAttemptError::Auth)
 }
 
 /// Encodes an SNMPv2c GetRequest for one OID.

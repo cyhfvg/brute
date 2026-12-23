@@ -70,6 +70,19 @@ fn classifies_connection_refused_as_error() {
     }
 }
 
+/// Verifies unit `SslHandshakeError` (pre-CredSSP TLS failure) stays transport Error, not Auth.
+#[test]
+fn classifies_ssl_handshake_unit_error_as_transport_error() {
+    let err = RdpClientError::SslHandshakeError;
+    assert!(!is_rdp_auth_failure(&err));
+    match classify_rdp_error(&err) {
+        AttemptOutcome::Error(message) => {
+            assert!(message.contains("SslHandshakeError"), "{message}");
+        }
+        other => panic!("expected Error, got {other:?}"),
+    }
+}
+
 /// Closed local port must surface transport Error, not the unimplemented stub.
 #[test]
 fn closed_port_is_transport_error_not_stub() {

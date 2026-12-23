@@ -135,7 +135,10 @@ async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, NacosAttem
             )));
         }
         Some(parse_access_token(&body).ok_or_else(|| {
-            NacosAttemptError::Auth("login succeeded without accessToken".to_string())
+            NacosAttemptError::Transport(format!(
+                "nacos login succeeded without accessToken: {}",
+                trim_body(&body)
+            ))
         })?)
     };
     let message = success_message(unauthenticated);
@@ -289,7 +292,6 @@ pub fn is_nacos_auth_error(status: StatusCode, body: &str) -> bool {
         || lower.contains("unknown user")
         || lower.contains("invalid username")
         || lower.contains("access denied")
-        || (lower.contains("auth") && lower.contains("fail"))
 }
 
 async fn probe_health(ctx: &TargetContext) -> Option<String> {

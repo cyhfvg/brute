@@ -78,7 +78,7 @@ async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, String> {
     let username = ctx.credential.username.as_deref().unwrap_or("");
     let password = ctx.credential.password.as_deref().unwrap_or("");
     let host = ctx.target_host.as_str();
-    let port = ctx.target.port.unwrap_or(ctx.protocol.default_port());
+    let port = ctx.port();
     let mut config = Config::new();
     config.host(host);
     config.port(port);

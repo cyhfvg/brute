@@ -82,12 +82,8 @@ impl BruteModule for NfsModule {
 async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, String> {
     let unauthenticated = ctx.credential.username.as_deref().unwrap_or("").is_empty()
         && ctx.credential.password.as_deref().unwrap_or("").is_empty();
-    let mut stream = connect_stream(
-        &ctx.target_host,
-        ctx.target.port.unwrap_or(ctx.protocol.default_port()),
-        ctx.target.proxy.as_ref(),
-    )
-    .await?;
+    let mut stream =
+        connect_stream(&ctx.target_host, ctx.port(), ctx.target.proxy.as_ref()).await?;
     let cred = if unauthenticated {
         auth_null()
     } else {

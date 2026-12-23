@@ -99,7 +99,9 @@ pub async fn run_paired_spray(
     let mut seen_endpoints = HashSet::new();
 
     for login in logins {
-        let effective_port = login.port.unwrap_or(request.protocol.default_port());
+        let effective_port = login.port.unwrap_or_else(|| {
+            crate::protocol::effective_default_port(request.protocol, request.url_scheme)
+        });
         let key = endpoint_key(&login.host, effective_port);
         if !seen_endpoints.insert(key.clone()) {
             continue;
@@ -273,7 +275,9 @@ fn planned_attempts(request: &SprayRequest, logins: &[Connection]) -> Vec<Planne
         .map(|login| PlannedAttempt {
             host: login.host.clone(),
             port: login.port,
-            effective_port: login.port.unwrap_or(request.protocol.default_port()),
+            effective_port: login.port.unwrap_or_else(|| {
+                crate::protocol::effective_default_port(request.protocol, request.url_scheme)
+            }),
             path: login.path.clone(),
             credential: CredentialSet {
                 username: login.credential_username(),

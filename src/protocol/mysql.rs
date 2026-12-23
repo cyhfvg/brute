@@ -26,7 +26,7 @@ impl BruteModule for MySqlModule {
 
     async fn attempt(&self, ctx: &AttemptContext) -> AttemptOutcome {
         let host = ctx.target_host.clone();
-        let port = ctx.target.port.unwrap_or(ctx.protocol.default_port());
+        let port = ctx.port();
         let username = ctx.credential.username.clone().unwrap_or_default();
         let password = ctx.credential.password.clone().unwrap_or_default();
         let command = ctx.execute.clone();
@@ -75,9 +75,20 @@ impl BruteModule for MySqlModule {
 
                     AttemptOutcome::Success(AttemptSuccess::new("MySQL access!"))
                 }
-                Err(mysql::Error::MySqlError(err)) => {
-                    AttemptOutcome::failure(format!("mysql auth failed: {err}"))
-                }
+                Err(mysql::Error::MySqlError(err)) => match classify_mysql_server_code(err.code) {
+                    MysqlServerFault::Auth => {
+                        AttemptOutcome::failure(format!("mysql auth failed: {err}"))
+                    }
+                    MysqlServerFault::Lockout => {
+                        AttemptOutcome::lockout(format!("mysql lockout: {err}"))
+                    }
+                    MysqlServerFault::Reject => {
+                        AttemptOutcome::failure(format!("mysql access denied: {err}"))
+                    }
+                    MysqlServerFault::Transport => {
+                        AttemptOutcome::error(format!("mysql transport failed: {err}"))
+                    }
+                },
                 Err(err) => AttemptOutcome::error(format!("mysql transport failed: {err}")),
             }
         })
@@ -173,11 +184,79 @@ fn format_time(
     format!("{sign}{day_prefix}{hours:02}:{minutes:02}:{seconds:02}{fraction}")
 }
 
+/// Classification of a MySQL server error returned during handshake or login.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MysqlServerFault {
+    /// Wrong username or password (`1045`, `1044`, `1698`).
+    Auth,
+    /// Host blocked or account locked (`1129`, `3118`); reported as lockout and not retried.
+    Lockout,
+    /// Host is not allowed to connect (`1130`); reported as failure and not retried.
+    Reject,
+    /// Transient server or transport-level failure (for example `1040` too many connections).
+    Transport,
+}
+
+/// Classifies a MySQL server error by error code.
+///
+/// # Parameters
+///
+/// - `code`: MySQL error code from [`mysql::Error`].
+///
+/// # Returns
+///
+/// [`MysqlServerFault::Auth`] for `1045`, `1044`, and `1698`;
+/// [`MysqlServerFault::Lockout`] for `1129` (`ER_HOST_IS_BLOCKED`) and `3118` (`ER_ACCOUNT_HAS_BEEN_LOCKED`);
+/// [`MysqlServerFault::Reject`] for `1130` (`ER_HOST_NOT_PRIVILEGED`);
+/// [`MysqlServerFault::Transport`] otherwise.
+///
+/// # Errors
+///
+/// This function does not return errors.
+///
+/// # Examples
+///
+/// ```
+/// use brute::protocol::mysql::{MysqlServerFault, classify_mysql_server_code};
+///
+/// assert_eq!(classify_mysql_server_code(1045), MysqlServerFault::Auth);
+/// assert_eq!(classify_mysql_server_code(1129), MysqlServerFault::Lockout);
+/// assert_eq!(classify_mysql_server_code(3118), MysqlServerFault::Lockout);
+/// assert_eq!(classify_mysql_server_code(1130), MysqlServerFault::Reject);
+/// assert_eq!(classify_mysql_server_code(2003), MysqlServerFault::Transport);
+/// ```
+pub fn classify_mysql_server_code(code: u16) -> MysqlServerFault {
+    match code {
+        1045 | 1044 | 1698 => MysqlServerFault::Auth,
+        1129 | 3118 => MysqlServerFault::Lockout,
+        1130 => MysqlServerFault::Reject,
+        _ => MysqlServerFault::Transport,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use mysql::Value;
 
-    use super::{format_time, format_value};
+    use super::{MysqlServerFault, classify_mysql_server_code, format_time, format_value};
+
+    #[test]
+    fn classifies_mysql_auth_lockout_reject_and_transport_codes() {
+        assert_eq!(classify_mysql_server_code(1045), MysqlServerFault::Auth);
+        assert_eq!(classify_mysql_server_code(1044), MysqlServerFault::Auth);
+        assert_eq!(classify_mysql_server_code(1698), MysqlServerFault::Auth);
+        assert_eq!(classify_mysql_server_code(1129), MysqlServerFault::Lockout);
+        assert_eq!(classify_mysql_server_code(3118), MysqlServerFault::Lockout);
+        assert_eq!(classify_mysql_server_code(1130), MysqlServerFault::Reject);
+        assert_eq!(
+            classify_mysql_server_code(1040),
+            MysqlServerFault::Transport
+        );
+        assert_eq!(
+            classify_mysql_server_code(2003),
+            MysqlServerFault::Transport
+        );
+    }
 
     #[test]
     fn formats_bytes_without_debug_wrapper_or_truncation() {

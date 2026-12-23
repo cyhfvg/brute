@@ -77,7 +77,7 @@ impl BruteModule for RdpModule {
 
     async fn attempt(&self, ctx: &AttemptContext) -> AttemptOutcome {
         let host = ctx.target_host.clone();
-        let port = ctx.target.port.unwrap_or(ctx.protocol.default_port());
+        let port = ctx.port();
         let username = ctx.credential.username.clone().unwrap_or_default();
         let password = ctx.credential.password.clone().unwrap_or_default();
         let timeout = ctx.timeout();
@@ -269,7 +269,9 @@ pub fn is_rdp_auth_failure(err: &RdpClientError) -> bool {
             looks_like_auth_failure_message(&text)
                 || text.to_ascii_lowercase().contains("access denied")
         }
-        RdpClientError::SslHandshakeError => true,
+        // Unit variant emitted when the pre-CredSSP TLS handshake fails before credentials are sent;
+        // post-CredSSP TLS alert 49 rejections arrive through `Io` or `SslError` above.
+        RdpClientError::SslHandshakeError => false,
         _ => looks_like_auth_failure_message(&format!("{err:?}")),
     }
 }

@@ -76,7 +76,7 @@ impl BruteModule for ClickHouseModule {
 async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, ChAttemptError> {
     let unauthenticated = credentials_absent(ctx);
     let client = open_attempt_client(ctx)?;
-    let port = ctx.target.port.unwrap_or(ctx.protocol.default_port());
+    let port = ctx.port();
     let url = query_url(ctx.url_scheme, &ctx.target_host, port, "SELECT 1");
     let mut request = client.get(&url);
     request = with_basic_auth(request, ctx);
@@ -117,12 +117,7 @@ async fn execute_sql(
     success_message: &str,
 ) -> Result<AttemptSuccess, ChAttemptError> {
     let sql = execute_sql_text(command);
-    let url = query_url(
-        ctx.url_scheme,
-        &ctx.target_host,
-        ctx.target.port.unwrap_or(ctx.protocol.default_port()),
-        &sql,
-    );
+    let url = query_url(ctx.url_scheme, &ctx.target_host, ctx.port(), &sql);
     let mut request = client.get(&url);
     request = with_basic_auth(request, ctx);
     let response = request

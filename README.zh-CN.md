@@ -448,7 +448,7 @@ brute vnc 192.168.10.5 -u '' -p 'secret'
 brute vnc 192.168.10.5 -u users.txt -p pass.txt --port 5900 --threads 16
 ```
 
-经典 RFB 路径使用 VNC Authentication（security type 2，DES challenge-response；密码有效长度 8 字节）。
+经典 RFB 路径使用 VNC Authentication（security type 2，DES challenge-response；密码有效长度 8 字节）。服务端选用 security type None（无认证）时空密码命中，带密码则提示服务端无需认证；当端口为无 RFB banner 的 Web-VNC HTTPS 网关时，先做无凭据探测（2xx 记未授权访问），收到 401 后再以 HTTP Basic Auth 校验 `-u`/`-p`。
 
 ## ZooKeeper
 
@@ -564,7 +564,7 @@ brute rsync 192.168.5.10 -u '' -p '' --module files
 brute rsync 192.168.5.10 -u admin -p secret --module files
 ```
 
-`--module` 选择 daemon 模块（默认 `files`）。空凭据仅在模块不要求密码时成功。AUTHREQD 使用 MD5(password || challenge)。不提供 `-x`/`--execute`。
+`--module` 选择 daemon 模块（默认 `files`）。空凭据仅在模块不要求密码时成功。AUTHREQD 按服务端 greeting 协商 `sha512`/`sha256`/`sha1`/`md5`（旧版默认 `md5`）并计算 `H(password || challenge)`。不提供 `-x`/`--execute`。
 
 
 
@@ -602,7 +602,7 @@ brute kibana 192.168.5.10 -u '' -p ''
 brute kibana 192.168.5.10 -u elastic -p elastic_pass -x status
 ```
 
-空凭据探测无会话的 `GET /api/status`。非空凭据 POST `/internal/security/login`。`-x` 使用登录 cookie GET Kibana API 路径（默认 `/api/status`）。命令失败不会丢掉已验证登录。
+空凭据在不跟随重定向的客户端上探测 `GET /api/status`。非空凭据 POST `/internal/security/login` 并校验返回非空会话 cookie。`-x` 使用登录 cookie GET Kibana API 路径（默认 `/api/status`）。命令失败不会丢掉已验证登录。
 
 
 ## NFS
@@ -650,7 +650,7 @@ brute grafana 192.168.5.10 -u '' -p ''
 brute grafana 192.168.5.10 -u admin -p grafana_pass -x org
 ```
 
-空凭据探测无会话的 `GET /api/org`。非空凭据 POST `/login`。`-x` 使用登录 cookie GET Grafana API 路径（默认 `/api/org`）。命令失败不会丢掉已验证登录。
+空凭据在不跟随重定向的客户端上探测 `GET /api/org`。非空凭据 POST `/login` 并校验返回非空会话 cookie。`-x` 使用登录 cookie GET Grafana API 路径（默认 `/api/org`）。命令失败不会丢掉已验证登录。
 
 ## Prometheus
 
@@ -758,7 +758,7 @@ brute minio 192.168.5.10 -u '' -p ''
 brute minio 192.168.5.10 -u minioadmin -p minio_pass -x buckets
 ```
 
-空凭据对 `/api/v1/login` POST 空 accessKey/secretKey。非空凭据走同一登录接口。`-x` GET buckets/info（或路径）。命令失败不会丢掉已验证登录。
+空凭据探测不带 cookie 的 `GET /api/v1/buckets` 并校验返回有效 buckets JSON。非空凭据 POST `/api/v1/login` 并校验返回非空 `token` 会话 cookie。`-x` GET buckets/info（或路径）。命令失败不会丢掉已验证登录。
 
 ## Nacos
 
@@ -878,7 +878,7 @@ brute weblogic 192.168.5.10 -u '' -p ''
 brute weblogic 192.168.5.10 -u weblogic -p Webl0gic-Pass1 -x console
 ```
 
-凭据以 `j_username`/`j_password` POST 到 `/console/j_security_check`。重定向回 `LoginForm.jsp` 视为认证失败；重定向到 `console.portal` 视为命中。`-x` 带会话 cookie GET 控制台页面。命令失败不会丢掉已验证登录。
+凭据以 `j_username`/`j_password` POST 到 `/console/j_security_check`。重定向回 `LoginForm.jsp` 或原位返回 2xx 登录页视为认证失败；重定向到 `console.portal` 且签发非空会话 cookie 视为命中。`-x` 带会话 cookie GET 控制台页面。命令失败不会丢掉已验证登录。
 
 ## WebSphere
 
@@ -890,7 +890,7 @@ brute websphere 192.168.5.10 -u '' -p ''
 brute websphere 192.168.5.10 -u wsadmin -p WsbPassw0rd1 -x console
 ```
 
-凭据以 `j_username`/`j_password` POST 到 `/ibm/console/j_security_check`。重定向回 `logon.jsp` 视为认证失败；跳过 TLS 证书校验。`-x` 带会话 cookie GET 控制台页面。命令失败不会丢掉已验证登录。
+凭据以 `j_username`/`j_password` POST 到 `/ibm/console/j_security_check`。重定向回登录页或原位返回 2xx 视为认证失败；重定向到受保护控制台页且签发非空会话 cookie 视为命中；跳过 TLS 证书校验。`-x` 带会话 cookie GET 控制台页面。命令失败不会丢掉已验证登录。
 
 ## Oracle
 

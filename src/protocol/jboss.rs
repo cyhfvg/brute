@@ -84,22 +84,10 @@ async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, JbossAttem
         .send()
         .await
         .map_err(|err| JbossAttemptError::Transport(err.to_string()))?;
-    if unauthenticated {
-        if response.status().is_success() {
-            return finish(ctx, &client, None, true).await;
-        }
-        return Err(JbossAttemptError::Auth(
-            "anonymous access is disabled".to_string(),
-        ));
-    }
-    if response.status().is_success() {
-        return finish(ctx, &client, None, true).await;
-    }
-    if response.status() != StatusCode::UNAUTHORIZED {
-        return Err(JbossAttemptError::Transport(format!(
-            "unexpected HTTP status: {}",
-            response.status()
-        )));
+    match classify_jboss_probe(response.status(), unauthenticated) {
+        Ok(true) => return finish(ctx, &client, None, true).await,
+        Ok(false) => {}
+        Err(err) => return Err(err),
     }
     let challenge = response
         .headers()
@@ -132,6 +120,58 @@ async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, JbossAttem
         )));
     }
     finish(ctx, &client, Some(challenge.to_string()), false).await
+}
+
+/// Classifies the unauthenticated management probe.
+///
+/// # Parameters
+///
+/// - `status`: HTTP status of the probe.
+/// - `unauthenticated`: Whether the attempt has no credentials (anonymous probe).
+///
+/// # Returns
+///
+/// `Ok(true)` for anonymous success, `Ok(false)` to start digest auth, and
+/// `Err(...)` to stop.
+///
+/// # Errors
+///
+/// Stops with an error for unexpected statuses, or when a credentialed probe
+/// is answered 2xx without a digest challenge.
+///
+/// # Examples
+///
+/// ```ignore
+/// classify_jboss_probe(StatusCode::UNAUTHORIZED, true)?;
+/// ```
+fn classify_jboss_probe(
+    status: reqwest::StatusCode,
+    unauthenticated: bool,
+) -> Result<bool, JbossAttemptError> {
+    if unauthenticated {
+        if status.is_success() {
+            return Ok(true);
+        }
+        if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+            return Err(JbossAttemptError::Auth(
+                "anonymous access is disabled".to_string(),
+            ));
+        }
+        return Err(JbossAttemptError::Transport(format!(
+            "unexpected HTTP status: {status}"
+        )));
+    }
+    if status.is_success() {
+        return Err(JbossAttemptError::Transport(
+            "management endpoint answered 2xx before digest challenge".to_string(),
+        ));
+    }
+    if status == StatusCode::UNAUTHORIZED {
+        return Ok(false);
+    }
+    Err(JbossAttemptError::Transport(format!(
+        "unexpected HTTP status: {status}"
+    )))
 }
 
 async fn finish(
@@ -421,5 +461,15 @@ mod tests {
         .expect("digest header");
         assert!(header.contains(r#"username="admin""#));
         assert!(header.contains("response="));
+    }
+
+    #[test]
+    fn classify_jboss_probe_rejects_unverified_success() {
+        let ok = classify_jboss_probe(StatusCode::OK, false).expect_err("2xx before challenge");
+        assert!(matches!(ok, JbossAttemptError::Transport(_)));
+        assert!(!classify_jboss_probe(StatusCode::UNAUTHORIZED, false).unwrap());
+        assert!(classify_jboss_probe(StatusCode::OK, true).unwrap());
+        let disabled = classify_jboss_probe(StatusCode::UNAUTHORIZED, true).expect_err("disabled");
+        assert!(matches!(disabled, JbossAttemptError::Auth(_)));
     }
 }

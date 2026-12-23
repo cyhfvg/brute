@@ -100,7 +100,7 @@ impl BruteModule for WinrmModule {
 
     async fn attempt(&self, ctx: &AttemptContext) -> AttemptOutcome {
         let host = ctx.target_host.clone();
-        let port = ctx.target.port.unwrap_or(ctx.protocol.default_port());
+        let port = ctx.port();
         let username = ctx.credential.username.clone().unwrap_or_default();
         let password = ctx.credential.password.clone().unwrap_or_default();
         let execute = ctx.execute.clone();

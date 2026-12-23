@@ -88,7 +88,7 @@ async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, String> {
     let bind_dn = ctx.credential.username.as_deref().unwrap_or("");
     let password = ctx.credential.password.as_deref().unwrap_or("");
     let host = ctx.target_host.as_str();
-    let port = ctx.target.port.unwrap_or(ctx.protocol.default_port());
+    let port = ctx.port();
     let endpoint =
         crate::proxy::resolve_tcp_endpoint(ctx.target.proxy.as_ref(), host, port).await?;
     let (connect_host, connect_port, _bridge) = endpoint;

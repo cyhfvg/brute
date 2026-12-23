@@ -69,6 +69,66 @@ impl BruteModule for RsyncModule {
     }
 }
 
+/// Negotiated rsync daemon AUTHREQD digest algorithm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RsyncAuthDigest {
+    /// SHA-512 (`sha512`).
+    Sha512,
+    /// SHA-256 (`sha256`).
+    Sha256,
+    /// SHA-1 (`sha1`).
+    Sha1,
+    /// MD5 (`md5`).
+    Md5,
+}
+
+impl RsyncAuthDigest {
+    /// Returns the wire token used in `@RSYNCD:` greeting negotiation.
+    ///
+    /// # Returns
+    ///
+    /// Lowercase rsync digest name (`"sha512"`, `"sha256"`, `"sha1"`, or `"md5"`).
+    ///
+    /// # Errors
+    ///
+    /// This method does not return errors.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use brute::protocol::rsync::RsyncAuthDigest;
+    ///
+    /// assert_eq!(RsyncAuthDigest::Sha512.as_str(), "sha512");
+    /// ```
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Sha512 => "sha512",
+            Self::Sha256 => "sha256",
+            Self::Sha1 => "sha1",
+            Self::Md5 => "md5",
+        }
+    }
+
+    fn message_digest(self) -> MessageDigest {
+        match self {
+            Self::Sha512 => MessageDigest::sha512(),
+            Self::Sha256 => MessageDigest::sha256(),
+            Self::Sha1 => MessageDigest::sha1(),
+            Self::Md5 => MessageDigest::md5(),
+        }
+    }
+
+    fn from_token(token: &str) -> Option<Self> {
+        match token.to_ascii_lowercase().as_str() {
+            "sha512" => Some(Self::Sha512),
+            "sha256" => Some(Self::Sha256),
+            "sha1" => Some(Self::Sha1),
+            "md5" => Some(Self::Md5),
+            _ => None,
+        }
+    }
+}
+
 /// Runs one rsync daemon module login.
 async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, String> {
     let module = ctx
@@ -78,16 +138,13 @@ async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, String> {
         .unwrap_or("files");
     let unauthenticated = ctx.credential.username.as_deref().unwrap_or("").is_empty()
         && ctx.credential.password.as_deref().unwrap_or("").is_empty();
-    let mut stream = connect_stream(
-        &ctx.target_host,
-        ctx.target.port.unwrap_or(ctx.protocol.default_port()),
-        ctx.target.proxy.as_ref(),
-    )
-    .await?;
+    let mut stream =
+        connect_stream(&ctx.target_host, ctx.port(), ctx.target.proxy.as_ref()).await?;
     let mut reader = BufReader::new(&mut stream);
     let greeting = read_line(&mut reader).await?;
-    let protocol = parse_greeting(&greeting).ok_or_else(|| format!("bad greeting: {greeting}"))?;
-    write_line(reader.get_mut(), &greeting).await?;
+    let (_protocol, client_greeting, auth_digest) =
+        negotiate_greeting(&greeting).ok_or_else(|| format!("bad greeting: {greeting}"))?;
+    write_line(reader.get_mut(), &client_greeting).await?;
     write_line(reader.get_mut(), module).await?;
     let reply = read_line(&mut reader).await?;
     if reply.starts_with("@RSYNCD: OK") || reply.starts_with("@RSYNCD: EXIT") {
@@ -102,7 +159,7 @@ async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, String> {
         }
         let user = ctx.credential.username.as_deref().unwrap_or("");
         let pass = ctx.credential.password.as_deref().unwrap_or("");
-        let digest = rsync_auth_hash(pass, challenge.trim(), protocol)?;
+        let digest = rsync_auth_hash_with_digest(pass, challenge.trim(), auth_digest)?;
         write_line(reader.get_mut(), &format!("{user} {digest}")).await?;
         let result = read_line(&mut reader).await?;
         if result.starts_with("@RSYNCD: OK") {
@@ -175,20 +232,112 @@ pub fn parse_greeting(greeting: &str) -> Option<i32> {
     major.parse().ok()
 }
 
-/// Computes the rsync daemon AUTHREQD response digest.
+/// Parses `@RSYNCD: 31.0 [digests...]` into major version, client reply line, and digest choice.
 ///
-/// Modern daemons negotiate MD5, then base64-encode MD5(password || challenge)
-/// without padding.
+/// When the server advertises a digest list (rsync 3.2.0+, e.g. `@RSYNCD: 31.0 sha512 sha256 sha1 md5`),
+/// selects the first supported digest in server preference order and echoes `@RSYNCD: <ver> <digest>`.
+/// Legacy greetings without a digest list reply `@RSYNCD: <ver>` and default to MD5.
+///
+/// # Parameters
+///
+/// - `greeting`: First line received from the rsync daemon.
+///
+/// # Returns
+///
+/// `(major_version, client_greeting_line, chosen_digest)`, or `None` when the greeting is invalid
+/// or offers no supported digest algorithm.
+///
+/// # Errors
+///
+/// This function does not return errors.
+///
+/// # Examples
+///
+/// ```
+/// use brute::protocol::rsync::{RsyncAuthDigest, negotiate_greeting};
+///
+/// let (ver, reply, digest) =
+///     negotiate_greeting("@RSYNCD: 31.0 sha512 sha256 md5").expect("valid greeting");
+/// assert_eq!(ver, 31);
+/// assert_eq!(reply, "@RSYNCD: 31.0 sha512");
+/// assert_eq!(digest, RsyncAuthDigest::Sha512);
+/// ```
+pub fn negotiate_greeting(greeting: &str) -> Option<(i32, String, RsyncAuthDigest)> {
+    let major = parse_greeting(greeting)?;
+    let rest = greeting.strip_prefix("@RSYNCD:")?.trim();
+    let mut tokens = rest.split_whitespace();
+    let version_token = tokens.next()?;
+    let advertised: Vec<&str> = tokens.collect();
+    if advertised.is_empty() {
+        return Some((
+            major,
+            format!("@RSYNCD: {version_token}"),
+            RsyncAuthDigest::Md5,
+        ));
+    }
+    let chosen = advertised
+        .iter()
+        .find_map(|token| RsyncAuthDigest::from_token(token))?;
+    Some((
+        major,
+        format!("@RSYNCD: {version_token} {}", chosen.as_str()),
+        chosen,
+    ))
+}
+
+/// Computes the rsync daemon AUTHREQD response digest using a negotiated hash algorithm.
+///
+/// Per upstream `rsync` `authenticate.c` (`generate_hash`), the hash input is always
+/// `password || challenge` (secret first, server challenge second), encoded as unpadded Base64.
+///
+/// # Parameters
+///
+/// - `password`: Module secret.
+/// - `challenge`: AUTHREQD challenge string from the server.
+/// - `digest`: Negotiated [`RsyncAuthDigest`] algorithm.
+///
+/// # Returns
+///
+/// Unpadded Base64 digest string.
+///
+/// # Errors
+///
+/// Returns an error if OpenSSL digest computation fails.
+///
+/// # Examples
+///
+/// ```
+/// use brute::protocol::rsync::{RsyncAuthDigest, rsync_auth_hash_with_digest};
+///
+/// let hash = rsync_auth_hash_with_digest("secret", "challenge", RsyncAuthDigest::Sha256).unwrap();
+/// assert_eq!(hash.len(), 43);
+/// ```
+pub fn rsync_auth_hash_with_digest(
+    password: &str,
+    challenge: &str,
+    digest: RsyncAuthDigest,
+) -> Result<String, String> {
+    let mut data = Vec::with_capacity(password.len() + challenge.len());
+    data.extend_from_slice(password.as_bytes());
+    data.extend_from_slice(challenge.as_bytes());
+    let raw = hash(digest.message_digest(), &data).map_err(|err| err.to_string())?;
+    Ok(openssl::base64::encode_block(&raw)
+        .chars()
+        .filter(|ch| *ch != '=' && *ch != '\n')
+        .collect())
+}
+
+/// Computes the classic MD5 rsync daemon AUTHREQD response digest (`MD5(password || challenge)`).
 ///
 /// # Parameters
 ///
 /// - `password`: Module secret.
 /// - `challenge`: AUTHREQD challenge string.
-/// - `_protocol`: Negotiated daemon protocol (reserved).
+/// - `_protocol`: Negotiated daemon protocol (reserved for API compatibility).
 ///
 /// # Returns
 ///
-/// Unpadded base64 digest.
+/// Unpadded Base64 MD5 digest of `password || challenge`.
 ///
 /// # Errors
 ///
@@ -200,17 +349,10 @@ pub fn parse_greeting(greeting: &str) -> Option<i32> {
 /// use brute::protocol::rsync::rsync_auth_hash;
 ///
 /// let digest = rsync_auth_hash("secret", "challenge", 31).expect("hash");
-/// assert!(!digest.is_empty());
+/// assert_eq!(digest.len(), 22);
 /// ```
 pub fn rsync_auth_hash(password: &str, challenge: &str, _protocol: i32) -> Result<String, String> {
-    let mut data = Vec::with_capacity(password.len() + challenge.len());
-    data.extend_from_slice(password.as_bytes());
-    data.extend_from_slice(challenge.as_bytes());
-    let digest = hash(MessageDigest::md5(), &data).map_err(|err| err.to_string())?;
-    Ok(openssl::base64::encode_block(&digest)
-        .chars()
-        .filter(|ch| *ch != '=' && *ch != '\n')
-        .collect())
+    rsync_auth_hash_with_digest(password, challenge, RsyncAuthDigest::Md5)
 }
 
 async fn probe_greeting(ctx: &TargetContext) -> Option<String> {
@@ -229,14 +371,46 @@ mod tests {
     #[test]
     fn parse_greeting_reads_major_version() {
         assert_eq!(parse_greeting("@RSYNCD: 31.0"), Some(31));
+        assert_eq!(
+            parse_greeting("@RSYNCD: 31.0 sha512 sha256 sha1 md5 md4"),
+            Some(31)
+        );
         assert_eq!(parse_greeting("SSH-2.0"), None);
     }
 
     #[test]
-    fn rsync_auth_hash_is_stable() {
-        let a = rsync_auth_hash("pw", "ch", 31).unwrap();
-        let b = rsync_auth_hash("pw", "ch", 31).unwrap();
-        assert_eq!(a, b);
-        assert_eq!(a.len(), 22);
+    fn negotiate_greeting_picks_preferred_digest_or_legacy_md5() {
+        let (ver, reply, digest) =
+            negotiate_greeting("@RSYNCD: 31.0 sha512 sha256 sha1 md5 md4").unwrap();
+        assert_eq!(ver, 31);
+        assert_eq!(reply, "@RSYNCD: 31.0 sha512");
+        assert_eq!(digest, RsyncAuthDigest::Sha512);
+
+        let (ver_legacy, reply_legacy, digest_legacy) =
+            negotiate_greeting("@RSYNCD: 30.0").unwrap();
+        assert_eq!(ver_legacy, 30);
+        assert_eq!(reply_legacy, "@RSYNCD: 30.0");
+        assert_eq!(digest_legacy, RsyncAuthDigest::Md5);
+
+        assert!(negotiate_greeting("@RSYNCD: 29.0 md4").is_none());
+    }
+
+    #[test]
+    fn rsync_auth_hash_uses_password_then_challenge_order() {
+        let expected_raw = hash(MessageDigest::md5(), b"pwch").unwrap();
+        let expected: String = openssl::base64::encode_block(&expected_raw)
+            .chars()
+            .filter(|ch| *ch != '=' && *ch != '\n')
+            .collect();
+        let reversed_raw = hash(MessageDigest::md5(), b"chpw").unwrap();
+        let reversed: String = openssl::base64::encode_block(&reversed_raw)
+            .chars()
+            .filter(|ch| *ch != '=' && *ch != '\n')
+            .collect();
+
+        let actual = rsync_auth_hash("pw", "ch", 31).unwrap();
+        assert_eq!(actual, expected);
+        assert_ne!(actual, reversed);
+        assert_eq!(actual.len(), 22);
     }
 }

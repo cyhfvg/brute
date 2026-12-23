@@ -54,7 +54,7 @@ impl BruteModule for OracleModule {
     ///
     /// An authentication success, authentication failure, timeout, or task error outcome.
     async fn attempt(&self, ctx: &AttemptContext) -> AttemptOutcome {
-        let port = ctx.target.port.unwrap_or(ctx.protocol.default_port());
+        let port = ctx.port();
         let username = ctx.credential.username.clone().unwrap_or_default();
         let password = ctx.credential.password.clone().unwrap_or_default();
         let service_name = ctx.credential.service_name.as_deref();
@@ -207,6 +207,10 @@ fn is_oracle_transport_message(message: &str) -> bool {
         "no route to host",
         "i/o error",
         "os error",
+        "ora-12170",
+        "ora-03113",
+        "end-of-file on communication channel",
+        "timeout occurred",
     ]
     .iter()
     .any(|needle| lower.contains(needle))

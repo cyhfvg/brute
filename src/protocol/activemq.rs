@@ -71,12 +71,8 @@ impl BruteModule for ActiveMqModule {
 /// Runs one STOMP CONNECT, then optional SEND.
 async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, String> {
     let unauthenticated = is_unauthenticated(ctx);
-    let mut stream = connect_stream(
-        &ctx.target_host,
-        ctx.target.port.unwrap_or(ctx.protocol.default_port()),
-        ctx.target.proxy.as_ref(),
-    )
-    .await?;
+    let mut stream =
+        connect_stream(&ctx.target_host, ctx.port(), ctx.target.proxy.as_ref()).await?;
     let frame = connect_frame(
         ctx.credential.username.as_deref().unwrap_or(""),
         ctx.credential.password.as_deref().unwrap_or(""),
@@ -211,7 +207,7 @@ async fn read_stomp_frame(stream: &mut TcpStream) -> Result<String, String> {
             if buf.is_empty() {
                 return Err("connection closed".to_string());
             }
-            break;
+            return Err("connection closed mid-frame".to_string());
         }
         if byte[0] == 0 {
             break;

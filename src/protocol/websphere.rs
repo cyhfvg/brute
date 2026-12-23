@@ -99,31 +99,57 @@ async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, WebsphereA
         .and_then(|value| value.to_str().ok())
         .unwrap_or("")
         .to_string();
-    let cookie = session_cookie(&response);
+    let cookie = session_cookie(response.headers());
     classify_login(status, &location)?;
+    if cookie.is_empty() {
+        return Err(WebsphereAttemptError::Transport(format!(
+            "login redirect {status} missing session cookie"
+        )));
+    }
     match ctx.execute.as_deref() {
         Some(command) => execute_command(&client, ctx, command, &cookie).await,
         None => Ok(AttemptSuccess::new("WebSphere access!")),
     }
 }
 
+/// Classifies a WebSphere `j_security_check` HTTP status and `Location` header.
+///
+/// # Parameters
+///
+/// - `status`: HTTP response status from `/ibm/console/j_security_check`.
+/// - `location`: `Location` header value, or `""` when absent.
+///
+/// # Returns
+///
+/// `Ok(())` when the response redirects to an authenticated console page.
+///
+/// # Errors
+///
+/// Returns [`WebsphereAttemptError::Auth`] on logon bounces, `2xx` re-renders, or `401`/`403`,
+/// and [`WebsphereAttemptError::Transport`] for other statuses or empty redirect targets.
+///
+/// # Examples
+///
+/// ```ignore
+/// classify_login(StatusCode::FOUND, "/ibm/console/secured.jsp")?;
+/// ```
 fn classify_login(status: StatusCode, location: &str) -> Result<(), WebsphereAttemptError> {
-    let lower = location.to_ascii_lowercase();
-    let bounced = lower.contains("logon") || lower.contains("j_security_check");
-    if bounced {
-        return Err(WebsphereAttemptError::Auth(
-            "invalid username or password".to_string(),
-        ));
-    }
-    if status.is_success() || status.is_redirection() {
-        return Ok(());
-    }
-    super::http_auth::require_http_auth(
+    match super::http_auth::classify_http_login_redirect(
         status,
-        super::http_auth::HttpForbiddenPolicy::AuthFailure,
-        || WebsphereAttemptError::Auth("invalid username or password".to_string()),
-        |status| WebsphereAttemptError::Transport(format!("unexpected HTTP status: {status}")),
-    )
+        location,
+        &["logon", "logon.jsp", "logonerror.jsp", "j_security_check"],
+    ) {
+        super::http_auth::HttpLoginRedirect::Authenticated => Ok(()),
+        super::http_auth::HttpLoginRedirect::Rejected => Err(WebsphereAttemptError::Auth(
+            "invalid username or password".to_string(),
+        )),
+        super::http_auth::HttpLoginRedirect::Unexpected => super::http_auth::require_http_auth(
+            status,
+            super::http_auth::HttpForbiddenPolicy::AuthFailure,
+            || WebsphereAttemptError::Auth("invalid username or password".to_string()),
+            |status| WebsphereAttemptError::Transport(format!("unexpected HTTP status: {status}")),
+        ),
+    }
 }
 
 async fn execute_command(
@@ -191,14 +217,41 @@ pub fn execute_path(command: &str) -> String {
     }
 }
 
-fn session_cookie(response: &reqwest::Response) -> String {
-    response
-        .headers()
+/// Extracts non-empty `name=value` session cookies from response headers.
+///
+/// # Parameters
+///
+/// - `headers`: HTTP response headers.
+///
+/// # Returns
+///
+/// Semicolon-joined cookie string, or `""` when no non-empty cookie value was set.
+///
+/// # Errors
+///
+/// This function does not return errors.
+///
+/// # Examples
+///
+/// ```ignore
+/// let cookie = session_cookie(response.headers());
+/// ```
+fn session_cookie(headers: &reqwest::header::HeaderMap) -> String {
+    headers
         .get_all(reqwest::header::SET_COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
-        .map(|value| value.split(';').next().unwrap_or(value).trim())
-        .filter(|value| !value.is_empty())
+        .filter_map(|value| {
+            let pair = value.split(';').next().unwrap_or(value).trim();
+            let (name, val) = pair.split_once('=')?;
+            let name = name.trim();
+            let val = val.trim();
+            if name.is_empty() || val.is_empty() {
+                None
+            } else {
+                Some(format!("{name}={val}"))
+            }
+        })
         .collect::<Vec<_>>()
         .join("; ")
 }
@@ -242,6 +295,17 @@ mod tests {
     #[test]
     fn classify_login_rejects_bounce_to_logon() {
         assert!(classify_login(StatusCode::FOUND, "/ibm/console/logon.jsp").is_err());
-        assert!(classify_login(StatusCode::OK, "").is_ok());
+        assert!(classify_login(StatusCode::FOUND, "/ibm/console/logonError.do").is_err());
+        assert!(classify_login(StatusCode::FOUND, "").is_err());
+        assert!(classify_login(StatusCode::OK, "").is_err());
+        assert!(classify_login(StatusCode::FOUND, "/ibm/console/secured.jsp").is_ok());
+        assert!(classify_login(StatusCode::UNAUTHORIZED, "").is_err());
+
+        let mut cleared = reqwest::header::HeaderMap::new();
+        cleared.append(
+            reqwest::header::SET_COOKIE,
+            reqwest::header::HeaderValue::from_static("LtpaToken2=; Max-Age=0"),
+        );
+        assert_eq!(session_cookie(&cleared), "");
     }
 }

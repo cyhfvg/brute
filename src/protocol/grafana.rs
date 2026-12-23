@@ -9,8 +9,8 @@ use reqwest::header;
 use crate::protocol::http::normalize_path;
 
 use super::http_attempt::{
-    attempt_http_client, credentials_absent, http_attempt_url, http_service_url, http_target_url,
-    target_http_client, trim_body,
+    credentials_absent, http_attempt_url, http_service_url, http_target_url,
+    open_attempt_client_no_redirect, target_http_client, trim_body,
 };
 use super::{AttemptContext, AttemptOutcome, AttemptSuccess, BruteModule, TargetContext};
 
@@ -94,8 +94,12 @@ impl BruteModule for GrafanaModule {
 /// ```
 async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, String> {
     let unauthenticated = credentials_absent(ctx);
-    let client = attempt_http_client(ctx).map_err(|err| err.to_string())?;
-    let port = ctx.target.port.unwrap_or(ctx.protocol.default_port());
+    let client = open_attempt_client_no_redirect(ctx).map_err(|err| match err {
+        super::http_attempt::HttpAttemptFailure::Auth(err)
+        | super::http_attempt::HttpAttemptFailure::Transport(err)
+        | super::http_attempt::HttpAttemptFailure::Command(err) => err,
+    })?;
+    let port = ctx.port();
     let cookie = if unauthenticated {
         let url = http_attempt_url(ctx, "/api/org");
         let response = client
@@ -103,10 +107,11 @@ async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, String> {
             .send()
             .await
             .map_err(|err| err.to_string())?;
-        if super::http_auth::classify_http_auth_status(
-            response.status(),
-            super::http_auth::HttpForbiddenPolicy::AuthFailure,
-        ) == super::http_auth::HttpAuthDecision::AuthFailure
+        if response.status().is_redirection()
+            || super::http_auth::classify_http_auth_status(
+                response.status(),
+                super::http_auth::HttpForbiddenPolicy::AuthFailure,
+            ) == super::http_auth::HttpAuthDecision::AuthFailure
         {
             return Err(format!("auth:anonymous org {}", response.status()));
         }
@@ -147,6 +152,29 @@ async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, String> {
     Ok(AttemptSuccess::new(message))
 }
 
+/// Performs a Grafana `POST /login` request and extracts the issued session cookie.
+///
+/// # Parameters
+///
+/// - `client`: No-redirect HTTP client.
+/// - `host`: Target Grafana hostname or IPv4 address.
+/// - `port`: Target Grafana TCP port.
+/// - `ctx`: Attempt context containing username and password.
+///
+/// # Returns
+///
+/// Semicolon-joined non-empty session cookie string.
+///
+/// # Errors
+///
+/// Returns `auth:...` on `401`/`403` or `2xx` without a non-empty session cookie, and a
+/// transport error message otherwise.
+///
+/// # Examples
+///
+/// ```ignore
+/// let cookie = login(&client, "127.0.0.1", 3000, &ctx).await?;
+/// ```
 async fn login(
     client: &reqwest::Client,
     host: &str,
@@ -176,15 +204,49 @@ async fn login(
     if !status.is_success() {
         return Err(format!("grafana login failed: {status}"));
     }
+    if cookie.is_empty() {
+        return Err(format!("auth:login {status} without session cookie"));
+    }
     Ok(cookie)
 }
 
+/// Joins non-empty `Set-Cookie` names and values with a semicolon.
+///
+/// Cleared cookies whose value is empty (for example `grafana_session=; Max-Age=0`) are ignored.
+///
+/// # Parameters
+///
+/// - `headers`: HTTP response headers.
+///
+/// # Returns
+///
+/// Semicolon-joined cookie pairs, or `""` when no non-empty cookie was issued.
+///
+/// # Errors
+///
+/// This function does not return errors.
+///
+/// # Examples
+///
+/// ```ignore
+/// let cookie = cookie_header(response.headers());
+/// ```
 fn cookie_header(headers: &header::HeaderMap) -> String {
     headers
         .get_all(header::SET_COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
-        .map(|value| value.split(';').next().unwrap_or(value).to_string())
+        .filter_map(|value| {
+            let pair = value.split(';').next().unwrap_or(value).trim();
+            let (name, val) = pair.split_once('=')?;
+            let name = name.trim();
+            let val = val.trim();
+            if name.is_empty() || val.is_empty() {
+                None
+            } else {
+                Some(format!("{name}={val}"))
+            }
+        })
         .collect::<Vec<_>>()
         .join("; ")
 }
@@ -294,5 +356,25 @@ mod tests {
         let body = r#"{"commit":"abc","database":"ok","version":"11.1.0"}"#;
         assert_eq!(parse_health_banner(body).as_deref(), Some("Grafana 11.1.0"));
         assert_eq!(parse_health_banner("not-json"), None);
+    }
+
+    #[test]
+    fn cookie_header_is_empty_without_session() {
+        let headers = header::HeaderMap::new();
+        assert_eq!(cookie_header(&headers), "");
+
+        let mut cleared = header::HeaderMap::new();
+        cleared.append(
+            header::SET_COOKIE,
+            header::HeaderValue::from_static("grafana_session=; Path=/; Max-Age=0"),
+        );
+        assert_eq!(cookie_header(&cleared), "");
+
+        let mut valid = header::HeaderMap::new();
+        valid.append(
+            header::SET_COOKIE,
+            header::HeaderValue::from_static("grafana_session=xyz; Path=/; HttpOnly"),
+        );
+        assert_eq!(cookie_header(&valid), "grafana_session=xyz");
     }
 }

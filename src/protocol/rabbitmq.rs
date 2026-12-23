@@ -85,7 +85,7 @@ async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, String> {
         ctx.credential.password.as_deref().unwrap_or("")
     };
     let host = ctx.target_host.as_str();
-    let port = ctx.target.port.unwrap_or(ctx.protocol.default_port());
+    let port = ctx.port();
     let endpoint =
         crate::proxy::resolve_tcp_endpoint(ctx.target.proxy.as_ref(), host, port).await?;
     let (connect_host, connect_port, _bridge) = endpoint;
@@ -168,8 +168,6 @@ pub fn is_auth_error(err: &str) -> bool {
         || lower.contains("login was refused")
         || lower.contains("authentication")
         || lower.contains("403")
-        || lower.contains("peer shutdown")
-        || lower.contains("connection reset")
 }
 
 fn is_unauthenticated(ctx: &AttemptContext) -> bool {
@@ -196,7 +194,8 @@ mod tests {
         assert!(is_auth_error(
             "ACCESS-REFUSED - Login was refused using authentication mechanism PLAIN"
         ));
-        assert!(is_auth_error("AMQP network error: peer shutdown"));
+        assert!(!is_auth_error("AMQP network error: peer shutdown"));
+        assert!(!is_auth_error("connection reset"));
         assert!(!is_auth_error("connection refused"));
     }
 }

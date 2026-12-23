@@ -73,7 +73,7 @@ impl BruteModule for EtcdModule {
 async fn attempt_once(ctx: &AttemptContext) -> Result<AttemptSuccess, String> {
     let unauthenticated = credentials_absent(ctx);
     let client = attempt_http_client(ctx).map_err(|err| err.to_string())?;
-    let port = ctx.target.port.unwrap_or(ctx.protocol.default_port());
+    let port = ctx.port();
     let token = if unauthenticated {
         kv_range(&client, ctx.url_scheme, &ctx.target_host, port, None).await?;
         None
@@ -143,13 +143,13 @@ async fn authenticate(
     if !status.is_success() {
         return Err(format!("authenticate {status} {text}"));
     }
-    let value: serde_json::Value =
-        serde_json::from_str(&text).map_err(|err| format!("auth:{err}"))?;
+    let value: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|err| format!("etcd authenticate invalid response: {err}"))?;
     value
         .get("token")
         .and_then(serde_json::Value::as_str)
         .map(ToOwned::to_owned)
-        .ok_or_else(|| format!("auth:no token in {text}"))
+        .ok_or_else(|| format!("etcd authenticate response missing token: {text}"))
 }
 
 /// Posts one etcd KV range request.
@@ -193,11 +193,63 @@ async fn kv_range(
     let response = req.send().await.map_err(|err| err.to_string())?;
     let status = response.status();
     let text = response.text().await.unwrap_or_default();
-    if is_etcd_auth_error(&text) || status == StatusCode::UNAUTHORIZED {
-        return Err(format!("auth:{text}"));
+    classify_kv_range_response(status, &text, token.is_some())
+}
+
+/// Classifies an etcd `/v3/kv/range` HTTP status and body.
+///
+/// When an authenticated token is supplied (`authenticated == true`), a `403 Forbidden`
+/// with `"permission denied"` indicates the token was accepted by etcd's auth layer and
+/// only RBAC key-range permissions rejected the read. On an unauthenticated probe
+/// (`authenticated == false`), `403 permission denied` remains an authentication failure.
+///
+/// # Parameters
+///
+/// - `status`: HTTP response status code.
+/// - `body`: Response body text.
+/// - `authenticated`: Whether the request carried an authenticated session token.
+///
+/// # Returns
+///
+/// `Ok(())` when the range probe confirms valid access.
+///
+/// # Errors
+///
+/// Returns `auth:...` for authentication/anonymous rejections and a transport string otherwise.
+///
+/// # Examples
+///
+/// ```
+/// use brute::protocol::etcd::classify_kv_range_response;
+/// use reqwest::StatusCode;
+///
+/// assert!(classify_kv_range_response(
+///     StatusCode::FORBIDDEN,
+///     r#"{"error":"etcdserver: permission denied"}"#,
+///     true
+/// ).is_ok());
+/// assert!(classify_kv_range_response(
+///     StatusCode::FORBIDDEN,
+///     r#"{"error":"etcdserver: permission denied"}"#,
+///     false
+/// ).is_err());
+/// ```
+pub fn classify_kv_range_response(
+    status: StatusCode,
+    body: &str,
+    authenticated: bool,
+) -> Result<(), String> {
+    if authenticated
+        && status == StatusCode::FORBIDDEN
+        && body.to_ascii_lowercase().contains("permission denied")
+    {
+        return Ok(());
+    }
+    if is_etcd_auth_error(body) || status == StatusCode::UNAUTHORIZED {
+        return Err(format!("auth:{body}"));
     }
     if !status.is_success() {
-        return Err(format!("kv range {status} {text}"));
+        return Err(format!("kv range {status} {body}"));
     }
     Ok(())
 }
@@ -341,5 +393,14 @@ mod tests {
     fn parse_version_banner_reads_etcdserver() {
         let body = r#"{"etcdserver":"3.5.16","etcdcluster":"3.5.0"}"#;
         assert_eq!(parse_version_banner(body).as_deref(), Some("etcd 3.5.16"));
+    }
+
+    #[test]
+    fn kv_range_forbidden_permission_denied_requires_authenticated_token() {
+        let denied = r#"{"error":"etcdserver: permission denied","code":9}"#;
+        assert!(classify_kv_range_response(StatusCode::FORBIDDEN, denied, true).is_ok());
+        let anon_err =
+            classify_kv_range_response(StatusCode::FORBIDDEN, denied, false).unwrap_err();
+        assert!(anon_err.starts_with("auth:"), "{anon_err}");
     }
 }

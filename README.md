@@ -448,7 +448,7 @@ brute vnc 192.168.10.5 -u '' -p 'secret'
 brute vnc 192.168.10.5 -u users.txt -p pass.txt --port 5900 --threads 16
 ```
 
-Classic RFB path uses VNC Authentication (security type 2, DES challenge-response; password effectively truncated to 8 characters). When the published port is a web-VNC HTTPS gateway (no RFB banner), the module falls back to HTTPS HTTP Basic Auth and validates `-u`/`-p` that way.
+Classic RFB path uses VNC Authentication (security type 2, DES challenge-response; password effectively truncated to 8 characters). When the server selects security type None (no authentication), an empty password succeeds while a non-empty password reports that the server requires no authentication. When the published port is a web-VNC HTTPS gateway (no RFB banner), the module probes without credentials first (reporting unauthorized access on 2xx) and retries HTTP Basic Auth on 401.
 
 ## ZooKeeper
 
@@ -564,7 +564,7 @@ brute rsync 192.168.5.10 -u '' -p '' --module files
 brute rsync 192.168.5.10 -u admin -p secret --module files
 ```
 
-`--module` selects the daemon module (default `files`). Empty credentials succeed only when the module does not require a password. AUTHREQD uses MD5(password || challenge). No `-x`/`--execute`.
+`--module` selects the daemon module (default `files`). Empty credentials succeed only when the module does not require a password. AUTHREQD negotiates `sha512`/`sha256`/`sha1`/`md5` from the daemon greeting (defaulting to `md5` for legacy greetings) and hashes `H(password || challenge)`. No `-x`/`--execute`.
 
 
 
@@ -602,7 +602,7 @@ brute kibana 192.168.5.10 -u '' -p ''
 brute kibana 192.168.5.10 -u elastic -p elastic_pass -x status
 ```
 
-Empty credentials probe `GET /api/status` without a session. Non-empty credentials POST `/internal/security/login`. `-x` GETs a Kibana API path (default `/api/status`) using the login cookie. Command failures do not discard a verified login.
+Empty credentials probe `GET /api/status` without following redirects. Non-empty credentials POST `/internal/security/login` and require a non-empty session cookie. `-x` GETs a Kibana API path (default `/api/status`) using the login cookie. Command failures do not discard a verified login.
 
 
 ## NFS
@@ -650,7 +650,7 @@ brute grafana 192.168.5.10 -u '' -p ''
 brute grafana 192.168.5.10 -u admin -p grafana_pass -x org
 ```
 
-Empty credentials probe `GET /api/org` without a session. Non-empty credentials POST `/login`. `-x` GETs a Grafana API path (default `/api/org`) using the login cookie. Command failures do not discard a verified login.
+Empty credentials probe `GET /api/org` without following redirects. Non-empty credentials POST `/login` and require a non-empty session cookie. `-x` GETs a Grafana API path (default `/api/org`) using the login cookie. Command failures do not discard a verified login.
 
 ## Prometheus
 
@@ -758,7 +758,7 @@ brute minio 192.168.5.10 -u '' -p ''
 brute minio 192.168.5.10 -u minioadmin -p minio_pass -x buckets
 ```
 
-Empty credentials POST `/api/v1/login` with blank keys. Non-empty credentials POST the same login API. `-x` GETs buckets/info (or a path). Command failures do not discard a verified login.
+Empty credentials probe `GET /api/v1/buckets` without a session cookie and require a valid JSON buckets payload. Non-empty credentials POST `/api/v1/login` and require a non-empty `token` session cookie. `-x` GETs buckets/info (or a path). Command failures do not discard a verified login.
 
 ## Nacos
 
@@ -878,7 +878,7 @@ brute weblogic 192.168.5.10 -u '' -p ''
 brute weblogic 192.168.5.10 -u weblogic -p Webl0gic-Pass1 -x console
 ```
 
-Credentials POST `/console/j_security_check` as `j_username`/`j_password`. A redirect back to `LoginForm.jsp` is an auth failure; a redirect to `console.portal` is a hit. `-x` GETs the console page with the captured session cookie. Command failures do not discard a verified login.
+Credentials POST `/console/j_security_check` as `j_username`/`j_password`. A redirect back to `LoginForm.jsp` or an in-place 2xx re-render is an auth failure; a redirect to `console.portal` with a non-empty session cookie is a hit. `-x` GETs the console page with the captured session cookie. Command failures do not discard a verified login.
 
 ## WebSphere
 
@@ -890,7 +890,7 @@ brute websphere 192.168.5.10 -u '' -p ''
 brute websphere 192.168.5.10 -u wsadmin -p WsbPassw0rd1 -x console
 ```
 
-Credentials POST `/ibm/console/j_security_check` as `j_username`/`j_password`. A redirect back to `logon.jsp` is an auth failure; TLS certificate verification is skipped. `-x` GETs the console page with the captured session cookie. Command failures do not discard a verified login.
+Credentials POST `/ibm/console/j_security_check` as `j_username`/`j_password`. A redirect back to a logon page or an in-place 2xx re-render is an auth failure; a redirect to an authenticated console page with a non-empty session cookie is a hit. TLS certificate verification is skipped. `-x` GETs the console page with the captured session cookie. Command failures do not discard a verified login.
 
 ## Oracle
 

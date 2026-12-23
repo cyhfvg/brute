@@ -269,7 +269,9 @@ impl BruteMcp {
             .into_iter()
             .next()
             .ok_or_else(|| ErrorData::invalid_params("target must not be empty", None))?;
-        let effective_port = params.port.unwrap_or_else(|| protocol.default_port());
+        let effective_port = params
+            .port
+            .unwrap_or_else(|| crate::protocol::effective_default_port(protocol, url_scheme));
         let banner = probe_target(
             protocol,
             target.clone(),

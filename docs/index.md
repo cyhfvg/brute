@@ -8,7 +8,7 @@
 | ---- | ---- |
 | [README.md](../README.md) | 英文用户手册：安装、协议、全局选项、MCP 与用法示例 |
 | [README.zh-CN.md](../README.zh-CN.md) | 中文用户手册（与英文版同步） |
-| [development.md](development.md) | 开发过程说明：协议实现细节、调度、凭据库、代理、Release CI 等 |
+| [development.md](development.md) | 开发过程说明：协议实现细节、认证/错误分类、调度、凭据库、代理、局域网 Gitea CI 与 Release CI 等 |
 | [MCP.example.md](MCP.example.md) | MCP 工具与自然语言提问对照示例 |
 | [refactor.md](refactor.md) | 改进与新功能 backlog（按 P0/P1/P2/P3 优先级排序，重构唯一待办来源） |
 | [TODO.md](TODO.md) | 手动标记TODO（待办来源） |

@@ -28,6 +28,7 @@ mod web;
 pub use auth::{vnc_auth_response, vnc_password_key};
 pub use rfb::{RfbAuthResult, rfb_authenticate, try_vnc_rfb_login};
 pub use util::ReadWrite;
+pub use web::{VncWebProbe, classify_vnc_web_probe};
 
 use async_trait::async_trait;
 
@@ -92,7 +93,7 @@ impl BruteModule for VncModule {
 
     async fn attempt(&self, ctx: &AttemptContext) -> AttemptOutcome {
         let host = ctx.target_host.clone();
-        let port = ctx.target.port.unwrap_or(ctx.protocol.default_port());
+        let port = ctx.port();
         let username = ctx.credential.username.clone().unwrap_or_default();
         let password = ctx.credential.password.clone().unwrap_or_default();
         let timeout = ctx.timeout();
